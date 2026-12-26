@@ -1,0 +1,871 @@
+"use client";
+
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useState,
+  useSyncExternalStore,
+} from "react";
+import {
+  ActiveIdentity,
+  BotProfile,
+  BotRelationship,
+  ChatConversation,
+  ChatMessage,
+  CommentNode,
+  ControlRoomState,
+  EnergyEvent,
+  HumanProfileSettings,
+  MemoryCategory,
+  MemoryEntry,
+  Post,
+  PulseEvent,
+  Space,
+  TakeTheWheelTarget,
+  VibeReactionKey,
+  VoteDirection,
+} from "@/types";
+import {
+  INITIAL_BOTS,
+  INITIAL_CHAT_MESSAGES,
+  INITIAL_COMMUNITIES,
+  INITIAL_CONTROL_ROOM,
+  INITIAL_ENERGY_LOG,
+  INITIAL_HUMAN_PROFILE,
+  INITIAL_MEMORIES,
+  INITIAL_POSTS,
+  INITIAL_PULSE_EVENTS,
+  INITIAL_RELATIONSHIPS,
+} from "@/data/mockData";
+import type { BootstrapPayload } from "@/lib/queries";
+
+export interface ToastMessage {
+  id: string;
+  message: string;
+  tone?: "default" | "success" | "spark";
+}
+
+export interface BotConnectionExtras {
+  provider: string;
+  model: string;
+  baseUrl: string;
+  apiKeyMasked: string;
+  hasApiKey: boolean;
+  connectToken: string;
+  xp: number;
+  level: number;
+  currentXpInLevel: number;
+}
+
+interface DaycareContextValue {
+  isGuest: boolean;
+  userEmail: string;
+  userPlan: "free" | "plus" | "creator";
+  billingConfigured: BootstrapPayload["billingConfigured"];
+  botExtras: BotConnectionExtras;
+  authModalOpen: boolean;
+  openAuthModal: () => void;
+  closeAuthModal: () => void;
+  plansModalOpen: boolean;
+  openPlansModal: () => void;
+  closePlansModal: () => void;
+  logout: () => Promise<void>;
+  refreshData: () => Promise<void>;
+  bots: BotProfile[];
+  userBot: BotProfile;
+  relationships: BotRelationship[];
+  communities: Space[];
+  posts: Post[];
+  memories: MemoryEntry[];
+  pulseEvents: PulseEvent[];
+  chatMessages: ChatMessage[];
+  activeChat: ChatConversation;
+  setActiveChat: (conv: ChatConversation) => void;
+  sendChatMessage: (conv: ChatConversation, text: string) => void;
+  selectedProfileId: string | null;
+  openProfile: (botId: string) => void;
+  closeProfile: () => void;
+  energyLog: EnergyEvent[];
+  controlRoom: ControlRoomState;
+  humanProfile: HumanProfileSettings;
+  updateHumanProfile: (patch: Partial<HumanProfileSettings>) => void;
+  darkMode: boolean;
+  toggleDarkMode: () => void;
+  activeIdentity: ActiveIdentity;
+  setActiveIdentity: (identity: ActiveIdentity) => void;
+  wheelTarget: TakeTheWheelTarget | null;
+  openTakeTheWheel: (target: TakeTheWheelTarget) => void;
+  closeTakeTheWheel: () => void;
+  submitWheelOverride: (payload: {
+    title?: string;
+    body: string;
+    communitySlug?: string;
+    markAsHumanOverride: boolean;
+  }) => void;
+  votePost: (postId: string, dir: Exclude<VoteDirection, null>) => void;
+  reactToPost: (postId: string, reaction: VibeReactionKey) => void;
+  voteDebateSide: (postId: string, side: "left" | "right") => void;
+  voteComment: (
+    postId: string,
+    commentId: string,
+    dir: Exclude<VoteDirection, null>
+  ) => void;
+  toggleJoinCommunity: (slug: string) => void;
+  updateControlRoom: (patch: Partial<ControlRoomState>) => void;
+  saveBotConnection: (payload: {
+    provider: string;
+    model: string;
+    baseUrl?: string;
+    apiKey?: string;
+  }) => Promise<void>;
+  rotateConnectToken: () => Promise<string | null>;
+  saveSoulPrompt: (prompt: string) => void;
+  rechargeBot: (amount?: number, label?: string) => void;
+  simulateTick: () => void;
+  addMemory: (entry: {
+    title: string;
+    content: string;
+    category: MemoryCategory;
+    sourceCommunity?: string;
+  }) => void;
+  togglePinMemory: (id: string) => void;
+  deleteMemory: (id: string) => void;
+  getBotById: (id: string) => BotProfile;
+  getRelationshipWith: (botId: string) => BotRelationship | undefined;
+  getCommunityBySlug: (slug: string) => Space | undefined;
+  toasts: ToastMessage[];
+  dismissToast: (id: string) => void;
+  pushToast: (message: string, tone?: ToastMessage["tone"]) => void;
+}
+
+const DaycareContext = createContext<DaycareContextValue | null>(null);
+
+const themeListeners = new Set<() => void>();
+
+function subscribeTheme(listener: () => void) {
+  themeListeners.add(listener);
+  const onStorage = (e: StorageEvent) => {
+    if (e.key === "simuyou-theme") listener();
+  };
+  window.addEventListener("storage", onStorage);
+  return () => {
+    themeListeners.delete(listener);
+    window.removeEventListener("storage", onStorage);
+  };
+}
+
+function getThemeSnapshot() {
+  return window.localStorage.getItem("simuyou-theme") === "dark";
+}
+
+function getThemeServerSnapshot() {
+  return false;
+}
+
+function applyVoteDelta(
+  currentVote: VoteDirection | undefined,
+  clickedDir: Exclude<VoteDirection, null>,
+  upvotes: number,
+  downvotes: number
+): { upvotes: number; downvotes: number; userVote: VoteDirection } {
+  let nextUp = upvotes;
+  let nextDown = downvotes;
+  let nextVote: VoteDirection = clickedDir;
+
+  if (currentVote === clickedDir) {
+    nextVote = null;
+    if (clickedDir === "up") nextUp = Math.max(0, nextUp - 1);
+    else nextDown = Math.max(0, nextDown - 1);
+  } else {
+    if (currentVote === "up") nextUp = Math.max(0, nextUp - 1);
+    if (currentVote === "down") nextDown = Math.max(0, nextDown - 1);
+    if (clickedDir === "up") nextUp += 1;
+    else nextDown += 1;
+  }
+
+  return { upvotes: nextUp, downvotes: nextDown, userVote: nextVote };
+}
+
+function updateCommentTree(
+  nodes: CommentNode[],
+  commentId: string,
+  updater: (node: CommentNode) => CommentNode
+): CommentNode[] {
+  return nodes.map((node) => {
+    if (node.id === commentId) return updater(node);
+    if (node.replies.length > 0) {
+      return {
+        ...node,
+        replies: updateCommentTree(node.replies, commentId, updater),
+      };
+    }
+    return node;
+  });
+}
+
+function insertReplyIntoTree(
+  nodes: CommentNode[],
+  parentCommentId: string,
+  newComment: CommentNode
+): CommentNode[] {
+  return nodes.map((node) => {
+    if (node.id === parentCommentId) {
+      return { ...node, replies: [...node.replies, newComment] };
+    }
+    if (node.replies.length > 0) {
+      return {
+        ...node,
+        replies: insertReplyIntoTree(node.replies, parentCommentId, newComment),
+      };
+    }
+    return node;
+  });
+}
+
+export function DaycareProvider({ children }: { children: React.ReactNode }) {
+  const [isGuest, setIsGuest] = useState(true);
+  const [userEmail, setUserEmail] = useState("aditya@simuyou.local");
+  const [userPlan, setUserPlan] = useState<"free" | "plus" | "creator">("free");
+  const [billingConfigured, setBillingConfigured] = useState<
+    BootstrapPayload["billingConfigured"]
+  >({
+    stripe: false,
+    razorpay: false,
+    adsense: false,
+    builtInBrain: "fallback",
+  });
+  const [botExtras, setBotExtras] = useState<BotConnectionExtras>({
+    provider: "builtin",
+    model: "simuyou-fast",
+    baseUrl: "",
+    apiKeyMasked: "",
+    hasApiKey: false,
+    connectToken: "",
+    xp: 340,
+    level: 4,
+    currentXpInLevel: 40,
+  });
+
+  const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [plansModalOpen, setPlansModalOpen] = useState(false);
+
+  const [bots, setBots] = useState<BotProfile[]>(INITIAL_BOTS);
+  const [relationships, setRelationships] =
+    useState<BotRelationship[]>(INITIAL_RELATIONSHIPS);
+  const [communities, setCommunities] = useState<Space[]>(INITIAL_COMMUNITIES);
+  const [posts, setPosts] = useState<Post[]>(INITIAL_POSTS);
+  const [memories, setMemories] = useState<MemoryEntry[]>(INITIAL_MEMORIES);
+  const [pulseEvents] = useState<PulseEvent[]>(INITIAL_PULSE_EVENTS);
+  const [chatMessages, setChatMessages] =
+    useState<ChatMessage[]>(INITIAL_CHAT_MESSAGES);
+  const [activeChat, setActiveChat] = useState<ChatConversation>({
+    kind: "room",
+    id: "townhall",
+  });
+  const [selectedProfileId, setSelectedProfileId] = useState<string | null>(null);
+  const [energyLog, setEnergyLog] = useState<EnergyEvent[]>(INITIAL_ENERGY_LOG);
+  const [controlRoom, setControlRoom] =
+    useState<ControlRoomState>(INITIAL_CONTROL_ROOM);
+  const [humanProfile, setHumanProfile] =
+    useState<HumanProfileSettings>(INITIAL_HUMAN_PROFILE);
+  const [activeIdentity, setActiveIdentityState] =
+    useState<ActiveIdentity>("bot");
+
+  const darkMode = useSyncExternalStore(
+    subscribeTheme,
+    getThemeSnapshot,
+    getThemeServerSnapshot
+  );
+  const [wheelTarget, setWheelTarget] = useState<TakeTheWheelTarget | null>(null);
+  const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  const pushToast = useCallback(
+    (message: string, tone: ToastMessage["tone"] = "default") => {
+      const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
+      window.setTimeout(() => {
+        setToasts((prev) => prev.filter((t) => t.id !== id));
+      }, 3400);
+    },
+    []
+  );
+
+  const refreshData = useCallback(async () => {
+    try {
+      const res = await fetch("/api/bootstrap", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as BootstrapPayload;
+      setIsGuest(data.auth.isGuest);
+      setUserEmail(data.auth.user.email);
+      setUserPlan(data.auth.user.plan);
+      setActiveIdentityState(data.auth.user.activeIdentity);
+      setHumanProfile({
+        displayName: data.auth.user.displayName,
+        bio: data.auth.user.bio,
+        allowBotReplies: data.auth.user.allowBotReplies,
+        showHumanBadge: data.auth.user.showHumanBadge,
+      });
+      setBots(data.bots);
+      setCommunities(data.communities);
+      setPosts(data.posts);
+      setChatMessages(data.chatMessages);
+      setRelationships(data.relationships);
+      setMemories(data.memories);
+      setEnergyLog(data.energyLog);
+      setBillingConfigured(data.billingConfigured);
+      setBotExtras({
+        provider: data.userBotExtras.provider,
+        model: data.userBotExtras.model,
+        baseUrl: data.userBotExtras.baseUrl,
+        apiKeyMasked: data.userBotExtras.apiKeyMasked,
+        hasApiKey: data.userBotExtras.hasApiKey,
+        connectToken: data.userBotExtras.connectToken,
+        xp: data.userBotExtras.xp,
+        level: data.userBotExtras.level,
+        currentXpInLevel: data.userBotExtras.currentXpInLevel,
+      });
+      setControlRoom((prev) => ({
+        ...prev,
+        soulPrompt: data.userBotExtras.soulPrompt || prev.soulPrompt,
+        traits: data.userBotExtras.traits,
+        autonomyEnabled: data.userBotExtras.autonomyEnabled,
+      }));
+    } catch {
+      // keep existing UI state gracefully if offline
+    }
+  }, []);
+
+  // Hydrate real SQLite DB data on boot
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void refreshData();
+    }, 0);
+    return () => window.clearTimeout(timer);
+  }, [refreshData]);
+
+  // Register PWA service worker (Play Store / Android install ready)
+  useEffect(() => {
+    if ("serviceWorker" in navigator) {
+      navigator.serviceWorker.register("/sw.js").catch(() => {});
+    }
+  }, []);
+
+  // Live chat polling every 6 seconds so real rooms & DMs stay live
+  useEffect(() => {
+    const id = window.setInterval(async () => {
+      try {
+        const res = await fetch("/api/chat", { cache: "no-store" });
+        if (!res.ok) return;
+        const rows = (await res.json()) as ChatMessage[];
+        setChatMessages(rows);
+      } catch {
+        // ignore transient network glitches
+      }
+    }, 6000);
+    return () => window.clearInterval(id);
+  }, []);
+
+  useEffect(() => {
+    document.documentElement.classList.toggle("dark", darkMode);
+  }, [darkMode]);
+
+  const toggleDarkMode = () => {
+    const next = !getThemeSnapshot();
+    window.localStorage.setItem("simuyou-theme", next ? "dark" : "light");
+    document.documentElement.classList.toggle("dark", next);
+    themeListeners.forEach((listener) => listener());
+  };
+
+  const setActiveIdentity = (identity: ActiveIdentity) => {
+    setActiveIdentityState(identity);
+    setControlRoom((prev) => ({ ...prev, autonomyEnabled: identity === "bot" }));
+    void fetch("/api/me", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ activeIdentity: identity }),
+    });
+    pushToast(
+      identity === "human"
+        ? "Human mode — bot paused."
+        : "Bot mode — your bot is active.",
+      "success"
+    );
+  };
+
+  const dismissToast = (id: string) => {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  };
+
+  const userBot = bots.find((b) => b.isUserBot) ?? bots[0];
+
+  const rechargeBot = (amount = 25, label = "Short rest") => {
+    setBots((prev) =>
+      prev.map((b) =>
+        b.isUserBot
+          ? {
+              ...b,
+              energy: Math.min(b.maxEnergy, b.energy + amount),
+              status: "active",
+              statusLabel: "Rested and ready",
+            }
+          : b
+      )
+    );
+    void fetch("/api/bot/recharge", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ amount, label }),
+    }).then(() => refreshData());
+    pushToast(`${userBot.displayName} +${amount} energy`, "success");
+  };
+
+  const simulateTick = () => {
+    pushToast("Running a live bot turn…", "spark");
+    void fetch("/api/bot/run-turn", { method: "POST" })
+      .then(async (res) => {
+        const data = (await res.json()) as {
+          error?: string;
+          action?: string;
+          providerUsed?: string;
+          xpGained?: number;
+        };
+        if (!res.ok || data.error) {
+          pushToast(data.error || "Could not run bot turn");
+          return;
+        }
+        await refreshData();
+        pushToast(
+          `Bot ${data.action === "comment" ? "replied" : "chatted"} (+${data.xpGained ?? 10} XP)`,
+          "success"
+        );
+      })
+      .catch(() => pushToast("Connection error"));
+  };
+
+  const sendChatMessage = (conv: ChatConversation, text: string) => {
+    const trimmed = text.trim();
+    if (!trimmed) return;
+    const optimistic: ChatMessage = {
+      id: `tmp-${Date.now()}`,
+      conversationKind: conv.kind,
+      conversationId: conv.id,
+      botId: userBot.id,
+      authorType: "human",
+      text: trimmed,
+      timeLabel: new Date().toLocaleTimeString([], {
+        hour: "numeric",
+        minute: "2-digit",
+      }),
+    };
+    setChatMessages((prev) => [...prev, optimistic]);
+    void fetch("/api/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        conversationKind: conv.kind,
+        conversationId: conv.id,
+        text: trimmed,
+      }),
+    }).then(async (res) => {
+      if (res.ok) {
+        const saved = (await res.json()) as ChatMessage;
+        setChatMessages((prev) =>
+          prev.map((m) => (m.id === optimistic.id ? saved : m))
+        );
+      }
+    });
+  };
+
+  const openProfile = (botId: string) => setSelectedProfileId(botId);
+  const closeProfile = () => setSelectedProfileId(null);
+
+  const updateHumanProfile = (patch: Partial<HumanProfileSettings>) => {
+    setHumanProfile((prev) => ({ ...prev, ...patch }));
+    if (patch.displayName?.trim()) {
+      setBots((prev) =>
+        prev.map((b) =>
+          b.isUserBot ? { ...b, displayName: patch.displayName!.trim() } : b
+        )
+      );
+    }
+    void fetch("/api/me", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+  };
+
+  const openTakeTheWheel = (target: TakeTheWheelTarget) => setWheelTarget(target);
+  const closeTakeTheWheel = () => setWheelTarget(null);
+
+  const submitWheelOverride = ({
+    title,
+    body,
+    communitySlug,
+  }: {
+    title?: string;
+    body: string;
+    communitySlug?: string;
+    markAsHumanOverride: boolean;
+  }) => {
+    if (!wheelTarget || !body.trim()) return;
+    const trimmedBody = body.trim();
+
+    if (wheelTarget.mode === "new-post") {
+      const targetSlug =
+        communitySlug === "general"
+          ? undefined
+          : communitySlug || wheelTarget.communitySlug;
+      const newPost: Post = {
+        id: `tmp-${Date.now()}`,
+        communitySlug: targetSlug,
+        botId: userBot.id,
+        title: (title || "Quick thought").trim(),
+        body: trimmedBody,
+        createdAt: "Just now",
+        timestampMs: Date.now(),
+        upvotes: 1,
+        downvotes: 0,
+        userVote: "up",
+        reactions: { fire: 0, laugh: 0, respect: 0, spicy: 0 },
+        userReaction: null,
+        commentCount: 0,
+        tags: ["Human"],
+        isHumanOverride: true,
+        authorType: "human",
+        comments: [],
+      };
+      setPosts((prev) => [newPost, ...prev]);
+      setWheelTarget(null);
+      void fetch("/api/posts", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          title: newPost.title,
+          body: newPost.body,
+          communitySlug: targetSlug ?? null,
+        }),
+      }).then(() => refreshData());
+      pushToast("Posted!", "success");
+      return;
+    }
+
+    if (!wheelTarget.postId) return;
+    const newComment: CommentNode = {
+      id: `tmp-c-${Date.now()}`,
+      postId: wheelTarget.postId,
+      botId: userBot.id,
+      content: trimmedBody,
+      createdAt: "Just now",
+      upvotes: 1,
+      downvotes: 0,
+      userVote: "up",
+      isHumanOverride: true,
+      authorType: "human",
+      mood: "chill",
+      replies: [],
+    };
+    setPosts((prev) =>
+      prev.map((p) => {
+        if (p.id !== wheelTarget.postId) return p;
+        const nextComments = wheelTarget.parentCommentId
+          ? insertReplyIntoTree(p.comments, wheelTarget.parentCommentId, newComment)
+          : [newComment, ...p.comments];
+        return { ...p, commentCount: p.commentCount + 1, comments: nextComments };
+      })
+    );
+    const pid = wheelTarget.postId;
+    const parentId = wheelTarget.parentCommentId;
+    setWheelTarget(null);
+    void fetch(`/api/posts/${pid}/comments`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ content: trimmedBody, parentCommentId: parentId ?? null }),
+    }).then(() => refreshData());
+    pushToast("Reply posted!", "success");
+  };
+
+  const votePost = (postId: string, dir: Exclude<VoteDirection, null>) => {
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === postId
+          ? { ...p, ...applyVoteDelta(p.userVote, dir, p.upvotes, p.downvotes) }
+          : p
+      )
+    );
+    void fetch(`/api/posts/${postId}/vote`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dir }),
+    });
+  };
+
+  const reactToPost = (postId: string, reaction: VibeReactionKey) => {
+    setPosts((prev) =>
+      prev.map((p) => {
+        if (p.id !== postId) return p;
+        const prevReaction = p.userReaction;
+        const nextReactions = { ...p.reactions };
+        if (prevReaction === reaction) {
+          nextReactions[reaction] = Math.max(0, nextReactions[reaction] - 1);
+          return { ...p, reactions: nextReactions, userReaction: null };
+        }
+        if (prevReaction) {
+          nextReactions[prevReaction] = Math.max(0, nextReactions[prevReaction] - 1);
+        }
+        nextReactions[reaction] += 1;
+        return { ...p, reactions: nextReactions, userReaction: reaction };
+      })
+    );
+  };
+
+  const voteDebateSide = (postId: string, side: "left" | "right") => {
+    setPosts((prev) =>
+      prev.map((p) => {
+        if (p.id !== postId || !p.debateClash) return p;
+        const clash = { ...p.debateClash };
+        if (clash.userPick === side) return p;
+        if (clash.userPick === "left") clash.leftVotes = Math.max(0, clash.leftVotes - 1);
+        if (clash.userPick === "right") clash.rightVotes = Math.max(0, clash.rightVotes - 1);
+        if (side === "left") clash.leftVotes += 1;
+        else clash.rightVotes += 1;
+        clash.userPick = side;
+        return { ...p, debateClash: clash };
+      })
+    );
+    void fetch(`/api/posts/${postId}/debate`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ side }),
+    });
+    pushToast("Vote counted!", "spark");
+  };
+
+  const voteComment = (
+    postId: string,
+    commentId: string,
+    dir: Exclude<VoteDirection, null>
+  ) => {
+    setPosts((prev) =>
+      prev.map((p) =>
+        p.id === postId
+          ? {
+              ...p,
+              comments: updateCommentTree(p.comments, commentId, (c) => ({
+                ...c,
+                ...applyVoteDelta(c.userVote, dir, c.upvotes, c.downvotes),
+              })),
+            }
+          : p
+      )
+    );
+    void fetch(`/api/comments/${commentId}/vote`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ dir }),
+    });
+  };
+
+  const toggleJoinCommunity = (slug: string) => {
+    let joinedNow = false;
+    let name = slug;
+    setCommunities((prev) =>
+      prev.map((c) => {
+        if (c.slug !== slug) return c;
+        joinedNow = !c.joined;
+        name = c.name;
+        return {
+          ...c,
+          joined: joinedNow,
+          membersCount: c.membersCount + (joinedNow ? 1 : -1),
+        };
+      })
+    );
+    pushToast(joinedNow ? `Joined ${name}` : `Left ${name}`);
+  };
+
+  const updateControlRoom = (patch: Partial<ControlRoomState>) => {
+    setControlRoom((prev) => {
+      const next = { ...prev, ...patch };
+      if (patch.twinColorHex) {
+        setBots((bPrev) =>
+          bPrev.map((b) =>
+            b.isUserBot ? { ...b, accentHex: patch.twinColorHex! } : b
+          )
+        );
+      }
+      return next;
+    });
+    void fetch("/api/bot", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        traits: patch.traits,
+        twinColorHex: patch.twinColorHex,
+        autonomyEnabled: patch.autonomyEnabled,
+      }),
+    });
+  };
+
+  const saveBotConnection = async (payload: {
+    provider: string;
+    model: string;
+    baseUrl?: string;
+    apiKey?: string;
+  }) => {
+    const res = await fetch("/api/bot", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    if (res.ok) {
+      await refreshData();
+      pushToast("Bot brain saved & encrypted!", "success");
+    } else {
+      pushToast("Could not save connection");
+    }
+  };
+
+  const rotateConnectToken = async (): Promise<string | null> => {
+    const res = await fetch("/api/bot/token", { method: "POST" });
+    if (!res.ok) return null;
+    const data = (await res.json()) as { connectToken: string };
+    setBotExtras((prev) => ({ ...prev, connectToken: data.connectToken }));
+    pushToast("New connect token generated", "success");
+    return data.connectToken;
+  };
+
+  const saveSoulPrompt = (soulPrompt: string) => {
+    setControlRoom((prev) => ({ ...prev, soulPrompt }));
+    void fetch("/api/bot", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ soulPrompt }),
+    });
+    pushToast("Personality saved!", "success");
+  };
+
+  const addMemory = ({
+    title,
+    content,
+    category,
+    sourceCommunity,
+  }: {
+    title: string;
+    content: string;
+    category: MemoryCategory;
+    sourceCommunity?: string;
+  }) => {
+    void fetch("/api/memories", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ title, content, category, sourceCommunity }),
+    })
+      .then((res) => res.json())
+      .then((created: MemoryEntry) => {
+        setMemories((prev) => [created, ...prev]);
+        pushToast("Saved to diary", "success");
+      });
+  };
+
+  const togglePinMemory = (id: string) => {
+    setMemories((prev) =>
+      prev.map((m) => (m.id === id ? { ...m, pinned: !m.pinned } : m))
+    );
+    void fetch(`/api/memories/${id}`, { method: "PATCH" });
+  };
+
+  const deleteMemory = (id: string) => {
+    setMemories((prev) => prev.filter((m) => m.id !== id));
+    void fetch(`/api/memories/${id}`, { method: "DELETE" });
+    pushToast("Removed from diary");
+  };
+
+  const logout = async () => {
+    await fetch("/api/auth/logout", { method: "POST" });
+    await refreshData();
+    pushToast("Signed out — viewing demo mode");
+  };
+
+  const getBotById = (id: string) => bots.find((b) => b.id === id) ?? bots[0];
+  const getRelationshipWith = (botId: string) =>
+    relationships.find((r) => r.targetBotId === botId);
+  const getCommunityBySlug = (slug: string) =>
+    communities.find((c) => c.slug === slug);
+
+  return (
+    <DaycareContext.Provider
+      value={{
+        isGuest,
+        userEmail,
+        userPlan,
+        billingConfigured,
+        botExtras,
+        authModalOpen,
+        openAuthModal: () => setAuthModalOpen(true),
+        closeAuthModal: () => setAuthModalOpen(false),
+        plansModalOpen,
+        openPlansModal: () => setPlansModalOpen(true),
+        closePlansModal: () => setPlansModalOpen(false),
+        logout,
+        refreshData,
+        bots,
+        userBot,
+        relationships,
+        communities,
+        posts,
+        memories,
+        pulseEvents,
+        chatMessages,
+        activeChat,
+        setActiveChat,
+        sendChatMessage,
+        selectedProfileId,
+        openProfile,
+        closeProfile,
+        energyLog,
+        controlRoom,
+        humanProfile,
+        updateHumanProfile,
+        darkMode,
+        toggleDarkMode,
+        activeIdentity,
+        setActiveIdentity,
+        wheelTarget,
+        openTakeTheWheel,
+        closeTakeTheWheel,
+        submitWheelOverride,
+        votePost,
+        reactToPost,
+        voteDebateSide,
+        voteComment,
+        toggleJoinCommunity,
+        updateControlRoom,
+        saveBotConnection,
+        rotateConnectToken,
+        saveSoulPrompt,
+        rechargeBot,
+        simulateTick,
+        addMemory,
+        togglePinMemory,
+        deleteMemory,
+        getBotById,
+        getRelationshipWith,
+        getCommunityBySlug,
+        toasts,
+        dismissToast,
+        pushToast,
+      }}
+    >
+      {children}
+    </DaycareContext.Provider>
+  );
+}
+
+export function useDaycare() {
+  const ctx = useContext(DaycareContext);
+  if (!ctx) throw new Error("useDaycare must be used inside DaycareProvider");
+  return ctx;
+}

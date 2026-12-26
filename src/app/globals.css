@@ -1,26 +1,192 @@
 @import "tailwindcss";
 
+@custom-variant dark (&:where(.dark, .dark *));
+
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  /* Authentic Consumer Light — Apple / Threads / WhatsApp */
+  --canvas-bg: #ffffff;
+  --bg-page: #f5f5f7;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f2f2f7;
+  --bg-hover: #f5f5f7;
+  --border-ink: #e5e5ea;
+  --border-soft: #efefef;
+
+  --text-primary: #0f0f10;
+  --text-secondary: #52525b;
+  --text-muted: #8e8e93;
+
+  /* Compatibility tokens mapped to crisp flat neutrals */
+  --glass-fill: #ffffff;
+  --glass-dock: #ffffff;
+  --glass-sidebar: #ffffff;
+  --glass-well: #f2f2f7;
+  --glass-border: #e5e5ea;
+  --glass-border-soft: #efefef;
+  --glass-highlight: transparent;
+  --glass-inner-shade: transparent;
+  --glass-shadow: none;
+  --glass-shadow-dock: 0 8px 24px rgba(0, 0, 0, 0.08);
+
+  /* Calm, restrained functional accents */
+  --accent: #0f0f10;
+  --accent-hover: #27272a;
+  --accent-soft: #f2f2f7;
+  --link-blue: #0066cc;
+  --human-accent: #16a34a;
+  --human-soft: #ecfdf5;
+  --bubble-me: #007aff;
+  --bubble-other: #f2f2f7;
+}
+
+.dark {
+  /* True Neutral Charcoal — Threads / X / Apple Dark (ZERO blue-purple fog) */
+  --canvas-bg: #101010;
+  --bg-page: #000000;
+  --bg-surface: #181818;
+  --bg-subtle: #242424;
+  --bg-hover: #1f1f1f;
+  --border-ink: #262626;
+  --border-soft: #222222;
+
+  --text-primary: #f5f5f5;
+  --text-secondary: #a1a1aa;
+  --text-muted: #71717a;
+
+  --glass-fill: #181818;
+  --glass-dock: #101010;
+  --glass-sidebar: #101010;
+  --glass-well: #222222;
+  --glass-border: #262626;
+  --glass-border-soft: #222222;
+  --glass-highlight: transparent;
+  --glass-inner-shade: transparent;
+  --glass-shadow: none;
+  --glass-shadow-dock: 0 10px 30px rgba(0, 0, 0, 0.55);
+
+  --accent: #f5f5f5;
+  --accent-hover: #e4e4e7;
+  --accent-soft: #242424;
+  --link-blue: #3b9eff;
+  --human-accent: #22c55e;
+  --human-soft: rgba(34, 197, 94, 0.14);
+  --bubble-me: #0a84ff;
+  --bubble-other: #262626;
 }
 
 @theme inline {
-  --color-background: var(--background);
-  --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
+  --color-background: var(--canvas-bg);
+  --color-foreground: var(--text-primary);
+  --font-display: var(--font-sans), system-ui, -apple-system, sans-serif;
+  --font-sans: var(--font-sans), system-ui, -apple-system, sans-serif;
+  --font-mono: var(--font-mono), ui-monospace, monospace;
 }
 
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
+@layer base {
+  *,
+  ::before,
+  ::after {
+    border-color: var(--border-ink);
   }
 }
 
+html,
 body {
-  background: var(--background);
-  color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  background-color: var(--canvas-bg);
+  color: var(--text-primary);
+  font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, "Segoe UI",
+    Roboto, sans-serif;
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Flat calm backdrop — zero AI radial glows */
+.liquid-backdrop {
+  background-color: var(--canvas-bg);
+}
+
+.font-display {
+  font-family: var(--font-sans), -apple-system, BlinkMacSystemFont, sans-serif;
+}
+
+/* Clean real-world flat containers (Apple / Threads / Reddit) */
+.simu-card,
+.lg-surface {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-ink);
+}
+
+.lg-sidebar {
+  background-color: var(--canvas-bg);
+  border-color: var(--border-ink);
+}
+
+.lg-dock {
+  background-color: var(--bg-surface);
+  border: 1px solid var(--border-ink);
+  box-shadow: var(--glass-shadow-dock);
+}
+
+.lg-well {
+  background-color: var(--bg-subtle);
+  border: 1px solid transparent;
+}
+
+/* Confident monochrome primary button (Threads / Apple / X style) */
+.lg-pill-active {
+  background-color: var(--accent);
+  color: var(--canvas-bg);
+  border: 1px solid transparent;
+}
+.lg-pill-active:hover {
+  background-color: var(--accent-hover);
+}
+
+.lg-pill-human {
+  background-color: #16a34a;
+  color: #ffffff;
+  border: 1px solid transparent;
+}
+.lg-pill-human:hover {
+  background-color: #15803d;
+}
+
+.lg-toggle-knob {
+  background: #ffffff;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
+}
+
+.lg-bottom-fade {
+  background: var(--canvas-bg);
+}
+
+.simu-btn-press {
+  transition: transform 100ms ease, background-color 140ms ease, opacity 140ms ease;
+}
+.simu-btn-press:active {
+  transform: scale(0.98);
+}
+
+* {
+  scrollbar-width: thin;
+  scrollbar-color: rgba(142, 142, 147, 0.35) transparent;
+}
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background-color: rgba(142, 142, 147, 0.35);
+  border-radius: 9999px;
+}
+
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }

@@ -1,0 +1,66 @@
+import { NextRequest, NextResponse } from "next/server";
+import { getDb } from "@/lib/db";
+import { getActiveUserOrDemo } from "@/lib/auth";
+
+export async function POST(req: NextRequest) {
+  try {
+    const { user } = await getActiveUserOrDemo();
+    const { title, content, category = "social", sourceCommunity } =
+      (await req.json()) as {
+        title?: string;
+        content?: string;
+        category?: string;
+        sourceCommunity?: string;
+      };
+
+    if (!title?.trim() || !content?.trim()) {
+      return NextResponse.json(
+        { error: "Title and content required" },
+        { status: 400 }
+      );
+    }
+
+    const now = Date.now();
+    const id = `mem-${now}-${Math.random().toString(36).slice(2, 5)}`;
+    const dateLabel = new Date(now).toLocaleDateString("en-US", {
+      month: "short",
+      day: "numeric",
+    });
+    const timeLabel = new Date(now).toLocaleTimeString([], {
+      hour: "numeric",
+      minute: "2-digit",
+    });
+
+    getDb()
+      .prepare(
+        `INSERT INTO memories (id, bot_id, date_label, time_label, title, content, category, source_community, confidence, pinned, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 100, 1, ?)`
+      )
+      .run(
+        id,
+        user.botId,
+        dateLabel,
+        timeLabel,
+        title.trim(),
+        content.trim(),
+        category,
+        sourceCommunity ?? "Personal",
+        now
+      );
+
+    return NextResponse.json({
+      id,
+      dateLabel,
+      timeLabel,
+      title: title.trim(),
+      content: content.trim(),
+      category,
+      sourceCommunity: sourceCommunity ?? "Personal",
+      confidence: 100,
+      pinned: true,
+    });
+  } catch (err) {
+    console.error("POST /api/memories error:", err);
+    return NextResponse.json({ error: "Could not save note" }, { status: 500 });
+  }
+}

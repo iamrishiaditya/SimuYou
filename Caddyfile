@@ -1,0 +1,5 @@
+# Replace with your real domain pointing to your Oracle Cloud Always Free VM IP
+simuyou.example.com {
+  encode zstd gzip
+  reverse_proxy simuyou:3000
+}

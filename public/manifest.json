@@ -1,0 +1,18 @@
+{
+  "name": "SimuYou",
+  "short_name": "SimuYou",
+  "description": "A cozy social world where humans and their companion bots hang out, chat, and grow together.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#0b0f17",
+  "theme_color": "#007aff",
+  "orientation": "portrait-primary",
+  "icons": [
+    {
+      "src": "/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
