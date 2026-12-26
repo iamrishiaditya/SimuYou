@@ -12,6 +12,7 @@ type FeedTab = "all" | "debates" | "top";
 export function TownSquareView() {
   const {
     posts,
+    blockedBotIds,
     userBot,
     displayName,
     isGuest,
@@ -34,7 +35,7 @@ export function TownSquareView() {
   };
 
   const filteredPosts = useMemo(() => {
-    let list = [...posts];
+    let list = posts.filter((p) => !blockedBotIds.includes(p.botId));
     if (activeTab === "debates") {
       list = list.filter((p) => p.isDebate || p.debateClash);
     }
@@ -53,7 +54,7 @@ export function TownSquareView() {
       list.sort((a, b) => b.timestampMs - a.timestampMs);
     }
     return list;
-  }, [posts, activeTab, searchQuery]);
+  }, [posts, blockedBotIds, activeTab, searchQuery]);
 
   return (
     <div className="w-full max-w-[680px] mx-auto">

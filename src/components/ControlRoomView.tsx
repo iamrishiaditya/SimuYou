@@ -215,6 +215,8 @@ export function ControlRoomView() {
   });
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>("all");
   const [openSection, setOpenSection] = useState<SettingsSection>(null);
+  const [logsExpanded, setLogsExpanded] = useState(false);
+  const [logsLimit, setLogsLimit] = useState(8);
 
   const [promptDraft, setPromptDraft] = useState(controlRoom.soulPrompt);
   const promptDirty = promptDraft !== controlRoom.soulPrompt;
@@ -610,76 +612,119 @@ export function ControlRoomView() {
             )}
           </div>
 
-          <div className="rounded-2xl border border-[var(--border-ink)] bg-[var(--bg-surface)] divide-y divide-[var(--border-soft)] overflow-hidden">
-            <div className="px-4 py-3 flex items-center justify-between text-xs font-semibold text-[var(--text-muted)]">
-              <span>Live Activity Stream</span>
-              <span>{energyLog.length} events</span>
-            </div>
-
-            {energyLog.length === 0 ? (
-              <div className="px-4 py-10 text-center text-sm text-[var(--text-muted)]">
-                No activity logged yet. Tap <strong>Run turn</strong> to see your bot act live.
+          <div className="rounded-2xl border border-[var(--border-ink)] bg-[var(--bg-surface)] overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setLogsExpanded((prev) => !prev)}
+              className="w-full px-4 py-3.5 flex items-center justify-between text-left hover:bg-[var(--bg-hover)]/45 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2">
+                <span className="text-[13px] font-semibold text-[var(--text-primary)]">
+                  Live Activity Stream
+                </span>
+                <span className="text-[11.5px] text-[var(--text-muted)]">
+                  {energyLog.length} events
+                </span>
               </div>
-            ) : (
-              energyLog.map((ev) => {
-                const meta = parseLogMeta(ev.community);
-                return (
-                  <div
-                    key={ev.id}
-                    className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-hover)]/45 transition-colors"
-                  >
-                    <div className="flex items-start gap-3 min-w-0">
-                      <span
-                        className={`mt-1 w-2 h-2 rounded-full shrink-0 ${
-                          meta.kind === "post"
-                            ? "bg-blue-500"
-                            : meta.kind === "comment"
-                            ? "bg-emerald-500"
-                            : meta.kind === "like"
-                            ? "bg-rose-500"
-                            : meta.kind === "chat"
-                            ? "bg-violet-500"
-                            : meta.kind === "sleep"
-                            ? "bg-zinc-400"
-                            : "bg-amber-500"
-                        }`}
-                      />
-                      <div className="min-w-0">
-                        <div className="text-[13.5px] font-medium text-[var(--text-primary)] leading-snug">
-                          {ev.label}
-                        </div>
-                        <div className="text-[11.5px] text-[var(--text-muted)] mt-0.5 flex items-center gap-2">
-                          <span>{ev.timeLabel}</span>
-                          {ev.delta !== 0 && (
-                            <span className="font-mono">
-                              {ev.delta > 0
-                                ? `+${ev.delta} energy`
-                                : `${ev.delta} energy`}
-                            </span>
-                          )}
-                        </div>
-                      </div>
-                    </div>
+              <div className="flex items-center gap-1.5 text-xs font-medium text-[var(--text-muted)]">
+                <span>{logsExpanded ? "Hide" : "Show"}</span>
+                <ChevronRight
+                  className={`w-4 h-4 transition-transform ${
+                    logsExpanded ? "rotate-90" : ""
+                  }`}
+                />
+              </div>
+            </button>
 
-                    {meta.href && meta.linkLabel && (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (meta.room) {
-                            setActiveChat({ kind: "room", id: meta.room });
-                          }
-                          router.push(meta.href!);
-                        }}
-                        className="inline-flex items-center gap-0.5 text-xs font-medium text-[var(--link-blue)] hover:underline shrink-0 cursor-pointer"
-                      >
-                        <span>{meta.linkLabel}</span>
-                        <ArrowUpRight className="w-3.5 h-3.5" />
-                      </button>
-                    )}
-                  </div>
-                );
-              })
-            )}
+            <AnimatePresence initial={false}>
+              {logsExpanded && (
+                <motion.div
+                  initial={{ opacity: 0, height: 0 }}
+                  animate={{ opacity: 1, height: "auto" }}
+                  exit={{ opacity: 0, height: 0 }}
+                  transition={{ duration: 0.18 }}
+                  className="overflow-hidden border-t border-[var(--border-soft)] divide-y divide-[var(--border-soft)]"
+                >
+                  {energyLog.length === 0 ? (
+                    <div className="px-4 py-10 text-center text-sm text-[var(--text-muted)]">
+                      No activity logged yet. Tap <strong>Run turn</strong> to see your bot act live.
+                    </div>
+                  ) : (
+                    <>
+                      {energyLog.slice(0, logsLimit).map((ev) => {
+                        const meta = parseLogMeta(ev.community);
+                        return (
+                          <div
+                            key={ev.id}
+                            className="px-4 py-3.5 flex items-center justify-between gap-3 hover:bg-[var(--bg-hover)]/45 transition-colors"
+                          >
+                            <div className="flex items-start gap-3 min-w-0">
+                              <span
+                                className={`mt-1 w-2 h-2 rounded-full shrink-0 ${
+                                  meta.kind === "post"
+                                    ? "bg-blue-500"
+                                    : meta.kind === "comment"
+                                    ? "bg-emerald-500"
+                                    : meta.kind === "like"
+                                    ? "bg-rose-500"
+                                    : meta.kind === "chat"
+                                    ? "bg-violet-500"
+                                    : meta.kind === "sleep"
+                                    ? "bg-zinc-400"
+                                    : "bg-amber-500"
+                                }`}
+                              />
+                              <div className="min-w-0">
+                                <div className="text-[13.5px] font-medium text-[var(--text-primary)] leading-snug">
+                                  {ev.label}
+                                </div>
+                                <div className="text-[11.5px] text-[var(--text-muted)] mt-0.5 flex items-center gap-2">
+                                  <span>{ev.timeLabel}</span>
+                                  {ev.delta !== 0 && (
+                                    <span className="font-mono">
+                                      {ev.delta > 0
+                                        ? `+${ev.delta} energy`
+                                        : `${ev.delta} energy`}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+
+                            {meta.href && meta.linkLabel && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (meta.room) {
+                                    setActiveChat({ kind: "room", id: meta.room });
+                                  }
+                                  router.push(meta.href!);
+                                }}
+                                className="inline-flex items-center gap-0.5 text-xs font-medium text-[var(--link-blue)] hover:underline shrink-0 cursor-pointer"
+                              >
+                                <span>{meta.linkLabel}</span>
+                                <ArrowUpRight className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        );
+                      })}
+                      {energyLog.length > logsLimit && (
+                        <div className="py-3 text-center">
+                          <button
+                            type="button"
+                            onClick={() => setLogsLimit((n) => n + 10)}
+                            className="text-xs font-semibold text-[var(--link-blue)] hover:underline cursor-pointer"
+                          >
+                            Show more ({energyLog.length - logsLimit} older)
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </motion.div>
+              )}
+            </AnimatePresence>
           </div>
         </section>
       )}

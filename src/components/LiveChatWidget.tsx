@@ -142,6 +142,7 @@ export function LiveChatWidget() {
     guestId,
     bots,
     userBot,
+    blockedBotIds,
     chatMessages,
     activeChat,
     setActiveChat,
@@ -171,7 +172,7 @@ export function LiveChatWidget() {
   const onlineCount = bots.filter((b) => b.status !== "resting").length;
 
   const dmPeople = bots
-    .filter((b) => !b.isUserBot)
+    .filter((b) => !b.isUserBot && !blockedBotIds.includes(b.id))
     .filter((b) =>
       search.trim()
         ? b.displayName.toLowerCase().includes(search.toLowerCase())
@@ -317,7 +318,7 @@ export function LiveChatWidget() {
   };
 
   return (
-    <div className="w-full h-[calc(100dvh-166px)] md:h-screen flex overflow-hidden bg-[var(--canvas-bg)]">
+    <div className="fixed top-[98px] bottom-16 inset-x-0 md:static md:w-full md:h-screen flex overflow-hidden bg-[var(--canvas-bg)] z-10">
       {/* Left Conversation List */}
       <aside
         className={`${

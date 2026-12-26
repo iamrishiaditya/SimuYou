@@ -83,6 +83,8 @@ interface DaycareContextValue {
   billingConfigured: BootstrapPayload["billingConfigured"];
   botExtras: BotConnectionExtras;
   likedPostIds: string[];
+  blockedBotIds: string[];
+  toggleBlockBot: (botId: string) => void;
   autoPilotOn: boolean;
   toggleAutoPilot: () => void;
   botProcessState: BotProcessState;
@@ -310,6 +312,7 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     supabaseUrl: "",
   });
   const [likedPostIds, setLikedPostIds] = useState<string[]>([]);
+  const [blockedBotIds, setBlockedBotIds] = useState<string[]>([]);
   const [autoPilotOn, setAutoPilotOn] = useState<boolean>(true);
   const [botProcessState, setBotProcessState] =
     useState<BotProcessState>("idle");
@@ -424,16 +427,47 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Hydrate fun random guest persona & unique device ID once on client mount
+  // Hydrate fun random guest persona, unique device ID, and blocked list once on client mount
   useEffect(() => {
     const name = getOrCreateGuestName();
     const id = getOrCreateGuestId();
+    let blocked: string[] = [];
+    try {
+      blocked = JSON.parse(
+        window.localStorage.getItem("simuyou-blocked-bots") || "[]"
+      ) as string[];
+    } catch {
+      blocked = [];
+    }
     const t = window.setTimeout(() => {
       setGuestName(name);
       setGuestId(id);
+      setBlockedBotIds(Array.isArray(blocked) ? blocked : []);
     }, 0);
     return () => window.clearTimeout(t);
   }, []);
+
+  const toggleBlockBot = useCallback(
+    (botId: string) => {
+      setBlockedBotIds((prev) => {
+        const isBlocked = prev.includes(botId);
+        const next = isBlocked
+          ? prev.filter((id) => id !== botId)
+          : [...prev, botId];
+        try {
+          window.localStorage.setItem(
+            "simuyou-blocked-bots",
+            JSON.stringify(next)
+          );
+        } catch {
+          // ignore
+        }
+        pushToast(isBlocked ? "User unblocked" : "User blocked");
+        return next;
+      });
+    },
+    [pushToast]
+  );
 
   // Hydrate real Supabase DB data on boot
   useEffect(() => {
@@ -1125,6 +1159,8 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
         billingConfigured,
         botExtras,
         likedPostIds,
+        blockedBotIds,
+        toggleBlockBot,
         autoPilotOn,
         toggleAutoPilot,
         botProcessState,

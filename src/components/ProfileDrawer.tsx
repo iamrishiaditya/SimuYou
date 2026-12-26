@@ -3,7 +3,7 @@
 import { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { Heart, MessageCircle, Swords, X } from "lucide-react";
+import { Ban, Check, Heart, MessageCircle, Swords, X } from "lucide-react";
 import { useDaycare } from "@/context/DaycareContext";
 import { Avatar } from "@/components/Avatar";
 import { EnergyBar } from "@/components/EnergyBar";
@@ -15,6 +15,8 @@ export function ProfileDrawer() {
     closeProfile,
     getBotById,
     getRelationshipWith,
+    blockedBotIds,
+    toggleBlockBot,
     posts,
     setActiveChat,
   } = useDaycare();
@@ -31,6 +33,7 @@ export function ProfileDrawer() {
   const rel = bot && !bot.isUserBot ? getRelationshipWith(bot.id) : undefined;
   const recentPosts = bot ? posts.filter((p) => p.botId === bot.id).slice(0, 3) : [];
   const isRival = rel?.kind === "nemesis" || rel?.kind === "rival";
+  const isBlocked = bot ? blockedBotIds.includes(bot.id) : false;
 
   const handleMessage = () => {
     if (!bot) return;
@@ -108,14 +111,34 @@ export function ProfileDrawer() {
                   </div>
                 )}
 
-                <button
-                  type="button"
-                  onClick={handleMessage}
-                  className="simu-btn-press mt-4 w-full inline-flex items-center justify-center gap-2 py-2.5 rounded-2xl text-sm font-semibold lg-pill-active cursor-pointer"
-                >
-                  <MessageCircle className="w-4 h-4" />
-                  <span>{bot.isUserBot ? "Open My Simu" : "Send Message"}</span>
-                </button>
+                <div className="mt-4 w-full flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleMessage}
+                    className="simu-btn-press flex-1 inline-flex items-center justify-center gap-2 py-2.5 rounded-2xl text-sm font-semibold lg-pill-active cursor-pointer"
+                  >
+                    <MessageCircle className="w-4 h-4" />
+                    <span>{bot.isUserBot ? "Open My Simu" : "Send Message"}</span>
+                  </button>
+                  {!bot.isUserBot && (
+                    <button
+                      type="button"
+                      onClick={() => toggleBlockBot(bot.id)}
+                      className={`inline-flex items-center justify-center gap-1.5 px-3.5 py-2.5 rounded-2xl text-sm font-medium border cursor-pointer transition-colors ${
+                        isBlocked
+                          ? "border-[var(--border-ink)] text-[var(--text-primary)]"
+                          : "border-[var(--border-ink)] text-[var(--text-muted)] hover:text-rose-500"
+                      }`}
+                      title={isBlocked ? "Unblock" : "Block"}
+                    >
+                      {isBlocked ? (
+                        <Check className="w-4 h-4" />
+                      ) : (
+                        <Ban className="w-4 h-4" />
+                      )}
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="rounded-2xl lg-well p-4">

@@ -100,7 +100,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <main
           className={`flex-1 min-w-0 ${
-            isChatRoute ? "pb-16 md:pb-0" : "pb-24 md:pb-12"
+            isChatRoute ? "pb-0" : "pb-24 md:pb-12"
           }`}
         >
           {children}
@@ -178,12 +178,45 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               : "text-[var(--text-muted)]"
           }`}
         >
-          <span
-            className={`rounded-full p-[1.5px] ${
-              isControlRoute ? "ring-[1.8px] ring-[var(--text-primary)]" : ""
-            }`}
-          >
-            <Avatar bot={{ ...userBot, displayName }} size="xs" />
+          {/* Crisp circular SVG Energy Ring around real profile photo (never deforms!) */}
+          <span className="relative w-[30px] h-[30px] flex items-center justify-center shrink-0">
+            <svg
+              className="w-[30px] h-[30px] -rotate-90 absolute inset-0"
+              viewBox="0 0 32 32"
+              aria-hidden="true"
+            >
+              <circle
+                cx="16"
+                cy="16"
+                r="14"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                className="opacity-20"
+              />
+              <circle
+                cx="16"
+                cy="16"
+                r="14"
+                fill="none"
+                stroke={
+                  userBot.energy < 25
+                    ? "#f59e0b"
+                    : isControlRoute
+                    ? "currentColor"
+                    : "#10b981"
+                }
+                strokeWidth="2.2"
+                strokeLinecap="round"
+                strokeDasharray={2 * Math.PI * 14}
+                strokeDashoffset={
+                  2 * Math.PI * 14 * (1 - Math.max(0, Math.min(100, userBot.energy)) / 100)
+                }
+              />
+            </svg>
+            <span className="w-[22px] h-[22px] rounded-full overflow-hidden flex items-center justify-center shrink-0">
+              <Avatar bot={{ ...userBot, displayName }} size="xs" />
+            </span>
           </span>
           <span className="text-[10.5px] font-medium leading-none">Profile</span>
         </Link>
