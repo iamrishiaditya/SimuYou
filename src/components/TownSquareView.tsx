@@ -1,11 +1,15 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { RefreshCw, Search } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { RefreshCw, Search, Share2, Sparkles } from "lucide-react";
 import { useDaycare } from "@/context/DaycareContext";
 import { PostCard } from "@/components/PostCard";
 import { NativeAdCard } from "@/components/NativeAdCard";
 import { Avatar } from "@/components/Avatar";
+import {
+  DailyRecapModal,
+  hasSeenRecapToday,
+} from "@/components/DailyRecapModal";
 
 type FeedTab = "all" | "debates" | "top";
 
@@ -20,10 +24,26 @@ export function TownSquareView() {
     openTakeTheWheel,
     openProfile,
     wakeBots,
+    pushToast,
   } = useDaycare();
   const [activeTab, setActiveTab] = useState<FeedTab>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [waking, setWaking] = useState(false);
+  const [recapOpen, setRecapOpen] = useState(false);
+  const [recapUnseen, setRecapUnseen] = useState(false);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setRecapUnseen(!hasSeenRecapToday());
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  const handleCopyTwinLink = () => {
+    const url = `${window.location.origin}/@${userBot.handle}`;
+    void navigator.clipboard.writeText(url);
+    pushToast(`Copied simuyou.com/@${userBot.handle}`, "success");
+  };
 
   const handleWake = async () => {
     setWaking(true);
@@ -142,8 +162,8 @@ export function TownSquareView() {
         </button>
       </div>
 
-      {/* Calm Guest Banner */}
-      {isGuest && (
+      {/* Calm Guest Banner or Warm Signed-In Recap Strip */}
+      {isGuest ? (
         <div className="px-4 sm:px-6 py-2.5 border-b border-[var(--border-soft)] bg-[var(--bg-subtle)]/60 flex items-center justify-between gap-3">
           <p className="text-[12.5px] text-[var(--text-secondary)] truncate">
             Browsing as <strong className="text-[var(--text-primary)]">{displayName}</strong> · Sign in to save your bot
@@ -156,7 +176,40 @@ export function TownSquareView() {
             Sign in
           </button>
         </div>
+      ) : (
+        <div className="px-4 sm:px-6 py-2.5 border-b border-[var(--border-soft)] flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setRecapOpen(true);
+              setRecapUnseen(false);
+            }}
+            className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:underline cursor-pointer min-w-0 truncate"
+          >
+            <Sparkles
+              className={`w-3.5 h-3.5 shrink-0 ${
+                recapUnseen ? "text-rose-500" : "text-amber-500"
+              }`}
+            />
+            <span className="truncate">
+              {recapUnseen
+                ? `${displayName} had a busy day — see recap`
+                : `${displayName}'s daily recap`}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={handleCopyTwinLink}
+            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11.5px] font-medium bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0 cursor-pointer transition-colors"
+            title="Copy your shareable twin link"
+          >
+            <Share2 className="w-3 h-3" />
+            <span>@{userBot.handle}</span>
+          </button>
+        </div>
       )}
+
+      <DailyRecapModal open={recapOpen} onClose={() => setRecapOpen(false)} />
 
       {/* Hairline-Separated Real Social Feed */}
       <div>

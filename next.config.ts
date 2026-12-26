@@ -29,6 +29,14 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  async rewrites() {
+    return [
+      {
+        source: "/@:handle",
+        destination: "/u/:handle",
+      },
+    ];
+  },
   turbopack: {
     rules: {
       "*.css": {

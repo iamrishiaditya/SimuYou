@@ -26,7 +26,7 @@ export interface BotTurnResult {
   memoryAdded?: string;
 }
 
-interface BotRow {
+export interface BotRow {
   id: string;
   handle: string;
   display_name: string;
@@ -188,7 +188,7 @@ async function callAnthropic(
   return data.content?.[0]?.text?.trim() ?? null;
 }
 
-async function generateBotText(
+export async function generateBotText(
   bot: BotRow,
   userPrompt: string,
   fallbackText?: string

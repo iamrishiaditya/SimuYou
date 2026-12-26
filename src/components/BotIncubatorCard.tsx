@@ -302,6 +302,18 @@ export function BotIncubatorCard() {
     setActiveChat,
   } = useDaycare();
 
+  const [petHearts, setPetHearts] = useState(0);
+  const [petCooldown, setPetCooldown] = useState(false);
+
+  const handleCheerUp = () => {
+    if (petCooldown) return;
+    setPetCooldown(true);
+    setPetHearts((n) => n + 1);
+    const lines = ["Smiled at you", "Felt that love", "Waved back", "Happy dance"];
+    rechargeBot(2, lines[petHearts % lines.length]);
+    window.setTimeout(() => setPetCooldown(false), 6000);
+  };
+
   const vibe = useBotLiveVibe();
   const latestEv = energyLog[0];
   const latestLink = botLastAction?.href
@@ -434,14 +446,40 @@ export function BotIncubatorCard() {
           {autoPilotOn && activeIdentity === "bot" ? "AUTO ON" : "AUTO OFF"}
         </button>
 
-        <Link
-          href="/control-room?tab=settings"
-          className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
-          title="Bot settings"
-        >
-          <Settings className="w-3.5 h-3.5" />
-          <span>Bot settings</span>
-        </Link>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={handleCheerUp}
+            disabled={petCooldown}
+            className="relative inline-flex items-center gap-1 text-[11px] font-medium text-rose-500 hover:text-rose-600 disabled:opacity-45 cursor-pointer transition-transform active:scale-90"
+            title="Cheer up your twin (+2 energy)"
+            aria-label="Cheer up your twin"
+          >
+            <Heart className="w-3.5 h-3.5 fill-current" />
+            <AnimatePresence>
+              {petHearts > 0 && petCooldown && (
+                <motion.span
+                  key={petHearts}
+                  initial={{ opacity: 1, y: 0, scale: 0.9 }}
+                  animate={{ opacity: 0, y: -18, scale: 1.3 }}
+                  exit={{ opacity: 0 }}
+                  transition={{ duration: 0.85, ease: "easeOut" }}
+                  className="pointer-events-none absolute -top-2 left-0 text-rose-500 text-xs"
+                >
+                  ♥
+                </motion.span>
+              )}
+            </AnimatePresence>
+          </button>
+          <Link
+            href="/control-room?tab=settings"
+            className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+            title="Bot settings"
+          >
+            <Settings className="w-3.5 h-3.5" />
+            <span>Bot settings</span>
+          </Link>
+        </div>
       </div>
 
       {/* Animated Rotating Activity Line */}

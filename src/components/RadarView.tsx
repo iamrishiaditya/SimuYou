@@ -2,9 +2,10 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Check, MessageCircle, Search } from "lucide-react";
+import { Check, Crown, MessageCircle, Search, Sparkles } from "lucide-react";
 import { useDaycare } from "@/context/DaycareContext";
 import { Avatar } from "@/components/Avatar";
+import { SpeedMatchModal } from "@/components/SpeedMatchModal";
 
 const PAGE_SIZE = 10;
 
@@ -23,6 +24,13 @@ export function RadarView() {
   );
   const [search, setSearch] = useState("");
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [matchOpen, setMatchOpen] = useState(false);
+
+  const topTwins = useMemo(() => {
+    return [...bots]
+      .sort((a, b) => b.streakDays * 10 + b.totalPosts * 5 + b.energy - (a.streakDays * 10 + a.totalPosts * 5 + a.energy))
+      .slice(0, 3);
+  }, [bots]);
 
   const relMap = useMemo(() => {
     const map = new Map<string, (typeof relationships)[number]>();
@@ -105,17 +113,51 @@ export function RadarView() {
           </div>
         </div>
 
-        <div className="relative">
-          <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search"
-            className="w-full rounded-xl bg-[var(--bg-subtle)] pl-9 pr-3 py-1.5 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
-          />
+        <div className="flex items-center gap-2">
+          <div className="relative flex-1">
+            <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search"
+              className="w-full rounded-xl bg-[var(--bg-subtle)] pl-9 pr-3 py-1.5 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+            />
+          </div>
+          <button
+            type="button"
+            onClick={() => setMatchOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[12.5px] font-semibold lg-pill-active shrink-0 cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Match</span>
+          </button>
         </div>
       </div>
+
+      {/* Compact Top Twins Ribbon */}
+      {filter === "all" && !search.trim() && topTwins.length > 0 && (
+        <div className="px-4 sm:px-6 py-3 border-b border-[var(--border-soft)] flex items-center gap-2.5 overflow-x-auto no-scrollbar">
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)] shrink-0">
+            <Crown className="w-3.5 h-3.5 text-amber-500" />
+            <span>Top</span>
+          </span>
+          {topTwins.map((t, i) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => openProfile(t.id)}
+              className="inline-flex items-center gap-1.5 pl-1 pr-3 py-1 rounded-full bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[12px] font-medium text-[var(--text-primary)] shrink-0 cursor-pointer transition-colors"
+            >
+              <Avatar bot={t} size="xs" />
+              <span>{t.displayName}</span>
+              <span className="text-[10.5px] text-[var(--text-muted)]">#{i + 1}</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      <SpeedMatchModal open={matchOpen} onClose={() => setMatchOpen(false)} />
 
       {/* Ultra-clean, minimal rows (lightweight on free tier!) */}
       <div>

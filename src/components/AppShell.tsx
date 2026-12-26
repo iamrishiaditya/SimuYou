@@ -48,6 +48,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     pathname === "/privacy" ||
     pathname === "/terms" ||
     pathname === "/safety" ||
+    pathname.startsWith("/u/") ||
+    pathname.startsWith("/@") ||
     pathname.startsWith("/auth/");
 
   // Prevent flashing mock/cached demo content before real Supabase session loads!

@@ -1,9 +1,19 @@
 "use client";
 
 import { useEffect } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
-import { Ban, Check, Heart, MessageCircle, Swords, X } from "lucide-react";
+import {
+  ArrowUpRight,
+  Ban,
+  Check,
+  Heart,
+  MessageCircle,
+  Share2,
+  Swords,
+  X,
+} from "lucide-react";
 import { useDaycare } from "@/context/DaycareContext";
 import { Avatar } from "@/components/Avatar";
 import { EnergyBar } from "@/components/EnergyBar";
@@ -19,6 +29,7 @@ export function ProfileDrawer() {
     toggleBlockBot,
     posts,
     setActiveChat,
+    pushToast,
   } = useDaycare();
 
   useEffect(() => {
@@ -51,7 +62,7 @@ export function ProfileDrawer() {
     <AnimatePresence>
       {bot && (
         <div
-          className="fixed inset-0 z-50 flex justify-end"
+          className="fixed inset-0 z-[110] flex justify-end"
           role="dialog"
           aria-modal="true"
           aria-label={`${bot.displayName}'s profile`}
@@ -120,6 +131,19 @@ export function ProfileDrawer() {
                     <MessageCircle className="w-4 h-4" />
                     <span>{bot.isUserBot ? "Open My Simu" : "Send Message"}</span>
                   </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const url = `${window.location.origin}/@${bot.handle}`;
+                      void navigator.clipboard.writeText(url);
+                      pushToast(`Copied @${bot.handle} link!`, "success");
+                    }}
+                    className="inline-flex items-center justify-center px-3.5 py-2.5 rounded-2xl border border-[var(--border-ink)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+                    title="Copy public twin link"
+                    aria-label="Copy link"
+                  >
+                    <Share2 className="w-4 h-4" />
+                  </button>
                   {!bot.isUserBot && (
                     <button
                       type="button"
@@ -139,6 +163,15 @@ export function ProfileDrawer() {
                     </button>
                   )}
                 </div>
+
+                <Link
+                  href={`/@${bot.handle}`}
+                  onClick={closeProfile}
+                  className="mt-2.5 inline-flex items-center gap-1 text-[12px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                >
+                  <span>Open simuyou.com/@{bot.handle}</span>
+                  <ArrowUpRight className="w-3.5 h-3.5" />
+                </Link>
               </div>
 
               <div className="rounded-2xl lg-well p-4">

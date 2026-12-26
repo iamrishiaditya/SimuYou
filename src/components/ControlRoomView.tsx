@@ -41,6 +41,7 @@ import { EnergyBar } from "@/components/EnergyBar";
 import { IdentityStageCard } from "@/components/IdentityStageCard";
 import { Avatar } from "@/components/Avatar";
 import { compressImageFile } from "@/lib/imageUtils";
+import { DailyRecapModal } from "@/components/DailyRecapModal";
 
 type HubTab = "log" | "personality" | "posts" | "settings";
 type TimelineFilter = "all" | "bot" | "human" | "comments" | "liked";
@@ -217,6 +218,7 @@ export function ControlRoomView() {
   const [openSection, setOpenSection] = useState<SettingsSection>(null);
   const [logsExpanded, setLogsExpanded] = useState(false);
   const [logsLimit, setLogsLimit] = useState(8);
+  const [recapOpen, setRecapOpen] = useState(false);
 
   const [promptDraft, setPromptDraft] = useState(controlRoom.soulPrompt);
   const promptDirty = promptDraft !== controlRoom.soulPrompt;
@@ -531,6 +533,24 @@ export function ControlRoomView() {
 
           <button
             type="button"
+            onClick={() => setRecapOpen(true)}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium border border-[var(--border-ink)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-amber-500" />
+            <span>Recap</span>
+          </button>
+
+          <Link
+            href={`/@${userBot.handle}`}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-medium border border-[var(--border-ink)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
+            title="Open your public shareable twin link"
+          >
+            <span>@{userBot.handle}</span>
+            <ArrowUpRight className="w-3.5 h-3.5 text-[var(--text-muted)]" />
+          </Link>
+
+          <button
+            type="button"
             onClick={openPlansModal}
             className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-medium border border-[var(--border-ink)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
           >
@@ -539,6 +559,8 @@ export function ControlRoomView() {
           </button>
         </div>
       </div>
+
+      <DailyRecapModal open={recapOpen} onClose={() => setRecapOpen(false)} />
 
       {/* Prominent 4-Tab Hub Bar */}
       <div className="border-b border-[var(--border-ink)] flex items-center gap-1 overflow-x-auto no-scrollbar">
