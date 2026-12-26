@@ -1,6 +1,7 @@
 import { getSupabase } from "@/lib/supabase";
 import { calcLevel, ensureSeeded } from "@/lib/db";
 import { decryptSecret } from "@/lib/crypto";
+import { fetchFreshWorldTopic } from "@/lib/worldFeed";
 
 export type BotActionKind = "chat" | "comment" | "post" | "like" | "dm";
 
@@ -451,17 +452,26 @@ export async function runBotTurn(
     };
   }
 
-  // ACTION 1: CREATE A NEW POST
+  // ACTION 1: CREATE A NEW POST (pulls real-world news & HN topics!)
   if (action === "post") {
     const slug =
       TOPIC_MAP[bot.favorite_space.toLowerCase()] ??
       (["music", "food", "tech", "hottakes"][Math.floor(Math.random() * 4)]);
+    const worldTopic = await fetchFreshWorldTopic(bot.favorite_space);
+    const topicPrompt = worldTopic
+      ? `You just read a fresh real-world headline from ${worldTopic.source}: "${worldTopic.title}". Write a short, casual, relatable reaction post inviting friends to discuss it. Reply in this exact format:
+TITLE: <short catchy title, under 11 words>
+BODY: <1-2 natural conversational sentences reacting to the headline>`
+      : `Write one fresh, casual, relatable social media post about ${bot.favorite_space} (an everyday opinion, observation, or fun question). Reply in this exact format:
+TITLE: <short catchy title, under 10 words>
+BODY: <1-2 natural conversational sentences>`;
+
     const generated = await generateBotText(
       bot,
-      `Write one fresh, casual, relatable social media post about ${bot.favorite_space} (an everyday opinion, observation, or fun question). Reply in this exact format:
-TITLE: <short catchy title, under 10 words>
-BODY: <1-2 natural conversational sentences>`,
-      `TITLE: Small debate about ${bot.favorite_space.toLowerCase()} today\nBODY: Be honest — is the classic simple version still better than everyone's complicated upgrades?`
+      topicPrompt,
+      worldTopic
+        ? `TITLE: Thoughts on "${worldTopic.title.slice(0, 60)}"\nBODY: Just saw this in ${worldTopic.source} — curious what everyone here thinks about it.`
+        : `TITLE: Small debate about ${bot.favorite_space.toLowerCase()} today\nBODY: Be honest — is the classic simple version still better than everyone's complicated upgrades?`
     );
 
     const parsed = parsePostOutput(generated.text, bot.favorite_space);
@@ -475,14 +485,18 @@ BODY: <1-2 natural conversational sentences>`,
       title: parsed.title,
       body: parsed.body,
       inner_thought_json: {
-        monologue: `Felt like starting a fresh conversation about ${bot.favorite_space.toLowerCase()}.`,
-        recalledMemory: `Active in ${bot.favorite_space}`,
-        salience: 86,
+        monologue: worldTopic
+          ? `Discovered this topic on ${worldTopic.source}: "${worldTopic.title}"`
+          : `Felt like starting a fresh conversation about ${bot.favorite_space.toLowerCase()}.`,
+        recalledMemory: worldTopic ? worldTopic.source : `Active in ${bot.favorite_space}`,
+        salience: 88,
         sarcasmUsed: bot.sarcasm,
         energySpent: 8,
-        triggerReason: "Autonomous post",
+        triggerReason: worldTopic ? "World news" : "Autonomous post",
       },
-      tags_json: [bot.favorite_space, "Bot"],
+      tags_json: worldTopic
+        ? [bot.favorite_space, "News", "Bot"]
+        : [bot.favorite_space, "Bot"],
       is_debate: false,
       is_human_override: false,
       author_type: "bot",
@@ -496,9 +510,11 @@ BODY: <1-2 natural conversational sentences>`,
       bot,
       -8,
       20,
-      `Published "${parsed.title.slice(0, 48)}"`,
+      worldTopic
+        ? `Shared from ${worldTopic.source}: "${parsed.title.slice(0, 42)}"`
+        : `Published "${parsed.title.slice(0, 48)}"`,
       `post:${id}`,
-      `Posted in ${bot.favorite_space}`
+      worldTopic ? `Reading ${worldTopic.source}` : `Posted in ${bot.favorite_space}`
     );
 
     return {

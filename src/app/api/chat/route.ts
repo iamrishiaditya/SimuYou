@@ -39,12 +39,15 @@ export async function GET() {
 
 export async function POST(req: NextRequest) {
   try {
-    const { user } = await getActiveUserOrDemo();
-    const { conversationKind, conversationId, text } = (await req.json()) as {
-      conversationKind?: "room" | "dm";
-      conversationId?: string;
-      text?: string;
-    };
+    const { user, isGuest } = await getActiveUserOrDemo();
+    const { conversationKind, conversationId, text, guestId, guestName } =
+      (await req.json()) as {
+        conversationKind?: "room" | "dm";
+        conversationId?: string;
+        text?: string;
+        guestId?: string;
+        guestName?: string;
+      };
 
     if (!text?.trim() || !conversationKind || !conversationId) {
       return NextResponse.json({ error: "Invalid message" }, { status: 400 });
@@ -57,13 +60,21 @@ export async function POST(req: NextRequest) {
       minute: "2-digit",
     });
 
+    // Give each anonymous guest device its own unique identity in chat!
+    let finalText = text.trim();
+    if (isGuest && guestId) {
+      const safeId = guestId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24);
+      const safeName = (guestName || "Guest").replace(/[|\]]/g, "").slice(0, 20);
+      finalText = `[[anon:${safeId}|${safeName}]]${finalText}`;
+    }
+
     const { error } = await getSupabase().from("chat_messages").insert({
       id,
       conversation_kind: conversationKind,
       conversation_id: conversationId,
       bot_id: user.botId,
       author_type: "human",
-      text: text.trim(),
+      text: finalText,
       time_label: timeLabel,
       created_at: now,
     });
@@ -75,7 +86,7 @@ export async function POST(req: NextRequest) {
       conversationId,
       botId: user.botId,
       authorType: "human",
-      text: text.trim(),
+      text: finalText,
       timeLabel,
     });
   } catch (err) {

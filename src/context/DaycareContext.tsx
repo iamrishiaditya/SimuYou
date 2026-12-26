@@ -75,6 +75,7 @@ export interface BotLastAction {
 
 interface DaycareContextValue {
   isGuest: boolean;
+  guestId: string;
   displayName: string;
   userEmail: string;
   userPlan: "free" | "plus" | "creator";
@@ -275,9 +276,19 @@ function getOrCreateGuestName(): string {
   return pick;
 }
 
+function getOrCreateGuestId(): string {
+  if (typeof window === "undefined") return "guest-ssr";
+  const saved = window.localStorage.getItem("simuyou-guest-id");
+  if (saved) return saved;
+  const id = `guest-${Math.random().toString(36).slice(2, 10)}`;
+  window.localStorage.setItem("simuyou-guest-id", id);
+  return id;
+}
+
 export function DaycareProvider({ children }: { children: React.ReactNode }) {
   const [isGuest, setIsGuest] = useState(true);
   const [guestName, setGuestName] = useState("Guest");
+  const [guestId, setGuestId] = useState("guest-ssr");
   const [userEmail, setUserEmail] = useState("");
   const [userPlan, setUserPlan] = useState<"free" | "plus" | "creator">("free");
   const [billingConfigured, setBillingConfigured] = useState<
@@ -355,7 +366,10 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
 
   const refreshData = useCallback(async () => {
     try {
-      const res = await fetch("/api/bootstrap", { cache: "no-store" });
+      const res = await fetch("/api/bootstrap", {
+        cache: "no-store",
+        credentials: "include",
+      });
       if (!res.ok) return;
       const data = (await res.json()) as BootstrapPayload;
       setIsGuest(data.auth.isGuest);
@@ -399,10 +413,14 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Hydrate fun random guest persona once on client mount
+  // Hydrate fun random guest persona & unique device ID once on client mount
   useEffect(() => {
     const name = getOrCreateGuestName();
-    const t = window.setTimeout(() => setGuestName(name), 0);
+    const id = getOrCreateGuestId();
+    const t = window.setTimeout(() => {
+      setGuestName(name);
+      setGuestId(id);
+    }, 0);
     return () => window.clearTimeout(t);
   }, []);
 
@@ -659,13 +677,16 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     const trimmed = text.trim();
     if (!trimmed) return;
     const tempId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
+    const clientDisplayText = isGuest
+      ? `[[anon:${guestId}|${guestName}]]${trimmed}`
+      : trimmed;
     const optimistic: ChatMessage = {
       id: tempId,
       conversationKind: conv.kind,
       conversationId: conv.id,
       botId: userBot.id,
       authorType: "human",
-      text: trimmed,
+      text: clientDisplayText,
       timeLabel: new Date().toLocaleTimeString([], {
         hour: "numeric",
         minute: "2-digit",
@@ -674,11 +695,14 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     setChatMessages((prev) => [...prev, optimistic]);
     void fetch("/api/chat", {
       method: "POST",
+      credentials: "include",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         conversationKind: conv.kind,
         conversationId: conv.id,
         text: trimmed,
+        guestId: isGuest ? guestId : undefined,
+        guestName: isGuest ? guestName : undefined,
       }),
     })
       .then(async (res) => {
@@ -1068,6 +1092,7 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     <DaycareContext.Provider
       value={{
         isGuest,
+        guestId,
         displayName,
         userEmail,
         userPlan,

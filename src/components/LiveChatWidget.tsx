@@ -51,6 +51,7 @@ const STICKERS = [
 ];
 
 interface ParsedMsg {
+  anon?: { id: string; name: string };
   reply?: { author: string; excerpt: string };
   sticker?: { label: string; bg: string; text: string };
   imageUrl?: string;
@@ -65,7 +66,14 @@ function encodeReply(author: string, excerpt: string, body: string): string {
 
 function parseMsg(raw: string): ParsedMsg {
   let rest = raw;
+  let anon: ParsedMsg["anon"];
   let reply: ParsedMsg["reply"];
+
+  const anonMatch = rest.match(/^\[\[anon:([^|\]]+)\|([^\]]*)\]\]/);
+  if (anonMatch) {
+    anon = { id: anonMatch[1], name: anonMatch[2] || "Guest" };
+    rest = rest.slice(anonMatch[0].length);
+  }
 
   const replyMatch = rest.match(/^\[\[reply:([^|\]]+)\|([^\]]*)\]\]/);
   if (replyMatch) {
@@ -76,6 +84,7 @@ function parseMsg(raw: string): ParsedMsg {
   const stickerMatch = rest.match(/^\[\[sticker:([^|\]]+)\|([^|\]]+)\|([^\]]*)\]\]$/);
   if (stickerMatch) {
     return {
+      anon,
       reply,
       sticker: {
         label: stickerMatch[1],
@@ -88,10 +97,25 @@ function parseMsg(raw: string): ParsedMsg {
 
   const imgMatch = rest.match(/^\[\[img:([^\]]+)\]\]$/);
   if (imgMatch) {
-    return { reply, imageUrl: imgMatch[1], body: "" };
+    return { anon, reply, imageUrl: imgMatch[1], body: "" };
   }
 
-  return { reply, body: rest };
+  return { anon, reply, body: rest };
+}
+
+const ANON_COLORS = [
+  "bg-rose-500",
+  "bg-amber-500",
+  "bg-emerald-600",
+  "bg-cyan-600",
+  "bg-violet-600",
+  "bg-pink-600",
+];
+
+function anonColor(id: string): string {
+  let hash = 0;
+  for (let i = 0; i < id.length; i++) hash = (hash * 31 + id.charCodeAt(i)) | 0;
+  return ANON_COLORS[Math.abs(hash) % ANON_COLORS.length];
 }
 
 function previewText(raw: string): string {
@@ -114,6 +138,8 @@ function getReactionsMap(): Record<string, string[]> {
 
 export function LiveChatWidget() {
   const {
+    isGuest,
+    guestId,
     bots,
     chatMessages,
     activeChat,
@@ -138,6 +164,7 @@ export function LiveChatWidget() {
   );
   const listRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
 
   const onlineCount = bots.filter((b) => b.status !== "resting").length;
 
@@ -266,6 +293,10 @@ export function LiveChatWidget() {
       excerpt: previewText(msg.text),
     });
     setReactMenuFor(null);
+    // Auto-focus the composer textbox immediately!
+    window.setTimeout(() => {
+      inputRef.current?.focus();
+    }, 0);
   };
 
   return (
@@ -469,20 +500,31 @@ export function LiveChatWidget() {
             messages.map((msg, idx) => {
               const prev = messages[idx - 1];
               const next = messages[idx + 1];
-              const samePrev = Boolean(
-                prev &&
-                  prev.botId === msg.botId &&
-                  prev.authorType === msg.authorType
-              );
-              const sameNext = Boolean(
-                next &&
-                  next.botId === msg.botId &&
-                  next.authorType === msg.authorType
-              );
-              const author = getBotById(msg.botId);
-              const isMe = Boolean(author.isUserBot);
-              const isHuman = msg.authorType === "human";
               const parsed = parseMsg(msg.text);
+              const prevParsed = prev ? parseMsg(prev.text) : null;
+              const nextParsed = next ? parseMsg(next.text) : null;
+              const senderKey = parsed.anon
+                ? `anon:${parsed.anon.id}`
+                : `${msg.botId}:${msg.authorType}`;
+              const prevKey = prev && prevParsed
+                ? prevParsed.anon
+                  ? `anon:${prevParsed.anon.id}`
+                  : `${prev.botId}:${prev.authorType}`
+                : "";
+              const nextKey = next && nextParsed
+                ? nextParsed.anon
+                  ? `anon:${nextParsed.anon.id}`
+                  : `${next.botId}:${next.authorType}`
+                : "";
+              const samePrev = Boolean(prev && prevKey === senderKey);
+              const sameNext = Boolean(next && nextKey === senderKey);
+              const author = getBotById(msg.botId);
+              const isAnon = Boolean(parsed.anon);
+              const isMe = isAnon
+                ? isGuest && parsed.anon!.id === guestId
+                : !isGuest && Boolean(author.isUserBot);
+              const senderName = isAnon ? parsed.anon!.name : author.displayName;
+              const isHuman = msg.authorType === "human";
               const msgReactions = reactions[msg.id] ?? [];
 
               return (
@@ -497,16 +539,26 @@ export function LiveChatWidget() {
                 >
                   {!isMe && currentRoom && (
                     <div className="w-7 shrink-0 self-end mb-0.5">
-                      {!sameNext && (
-                        <button
-                          type="button"
-                          onClick={() => openProfile(author.id)}
-                          className="cursor-pointer block"
-                          aria-label={author.displayName}
-                        >
-                          <Avatar bot={author} size="xs" />
-                        </button>
-                      )}
+                      {!sameNext &&
+                        (isAnon ? (
+                          <div
+                            className={`w-6 h-6 rounded-full text-[10px] font-semibold text-white flex items-center justify-center ${anonColor(
+                              parsed.anon!.id
+                            )}`}
+                            title={`${senderName} (Guest)`}
+                          >
+                            {senderName.slice(0, 2).toUpperCase()}
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => openProfile(author.id)}
+                            className="cursor-pointer block"
+                            aria-label={author.displayName}
+                          >
+                            <Avatar bot={author} size="xs" />
+                          </button>
+                        ))}
                     </div>
                   )}
 
@@ -517,19 +569,32 @@ export function LiveChatWidget() {
                   >
                     {!samePrev && !isMe && currentRoom && (
                       <div className="flex items-center gap-1 mb-1 px-1">
-                        <button
-                          type="button"
-                          onClick={() => openProfile(author.id)}
-                          className="text-[12px] font-medium text-[var(--text-secondary)] hover:underline cursor-pointer"
-                        >
-                          {author.displayName}
-                        </button>
-                        {isHuman ? (
-                          <BadgeCheck className="w-3 h-3 text-[#16a34a]" />
+                        {isAnon ? (
+                          <>
+                            <span className="text-[12px] font-medium text-[var(--text-secondary)]">
+                              {senderName}
+                            </span>
+                            <span className="text-[10px] text-[var(--text-muted)]">
+                              Guest
+                            </span>
+                          </>
                         ) : (
-                          <span className="text-[10px] text-[var(--text-muted)]">
-                            Bot
-                          </span>
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => openProfile(author.id)}
+                              className="text-[12px] font-medium text-[var(--text-secondary)] hover:underline cursor-pointer"
+                            >
+                              {senderName}
+                            </button>
+                            {isHuman ? (
+                              <BadgeCheck className="w-3 h-3 text-[#16a34a]" />
+                            ) : (
+                              <span className="text-[10px] text-[var(--text-muted)]">
+                                Bot
+                              </span>
+                            )}
+                          </>
                         )}
                       </div>
                     )}
@@ -613,7 +678,7 @@ export function LiveChatWidget() {
                         </button>
                         <button
                           type="button"
-                          onClick={() => startReply(msg, author.displayName)}
+                          onClick={() => startReply(msg, senderName)}
                           className="w-7 h-7 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-muted)] cursor-pointer"
                           aria-label="Reply"
                         >
@@ -819,6 +884,7 @@ export function LiveChatWidget() {
               <ImagePlus className="w-5 h-5" />
             </button>
             <input
+              ref={inputRef}
               type="text"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}

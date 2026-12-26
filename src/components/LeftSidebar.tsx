@@ -9,6 +9,7 @@ import {
   MessageCircle,
   Moon,
   Plus,
+  Settings,
   Sun,
   UserCircle,
   Users,
@@ -58,6 +59,12 @@ export function LeftSidebar() {
       label: "My Simu",
       icon: UserCircle,
       active: pathname.startsWith("/control-room"),
+    },
+    {
+      href: "/settings",
+      label: "Settings",
+      icon: Settings,
+      active: pathname.startsWith("/settings"),
     },
   ];
 

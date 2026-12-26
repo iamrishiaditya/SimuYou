@@ -7,6 +7,7 @@ import {
   MessageCircle,
   Moon,
   PlusSquare,
+  Settings,
   Sun,
   UserCircle,
   Users,
@@ -45,6 +46,13 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               Sign in
             </button>
           )}
+          <Link
+            href="/settings"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+            aria-label="Settings"
+          >
+            <Settings className="w-4.5 h-4.5" />
+          </Link>
           <button
             onClick={toggleDarkMode}
             className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"

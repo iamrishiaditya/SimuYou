@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
-import { getActiveUserOrDemo } from "@/lib/auth";
+import { clearSessionCookie, getActiveUserOrDemo } from "@/lib/auth";
 
 export async function PATCH(req: NextRequest) {
   try {
@@ -13,8 +13,11 @@ export async function PATCH(req: NextRequest) {
     }
     const body = (await req.json()) as {
       displayName?: string;
+      botName?: string;
+      syncBotIdentity?: boolean;
       bio?: string;
       avatarDataUrl?: string | null;
+      botAvatarDataUrl?: string | null;
       activeIdentity?: "human" | "bot";
       showHumanBadge?: boolean;
       allowBotReplies?: boolean;
@@ -27,26 +30,51 @@ export async function PATCH(req: NextRequest) {
     if (body.displayName !== undefined) {
       const clean = body.displayName.trim();
       userPatch.display_name = clean;
-      botPatch.display_name = clean;
-      botPatch.owner_name = clean;
-      const initials =
-        clean
+      if (body.syncBotIdentity !== false) {
+        botPatch.display_name = clean;
+        botPatch.owner_name = clean;
+        botPatch.avatar_initials =
+          clean
+            .split(/\s+/)
+            .map((p) => p[0])
+            .join("")
+            .slice(0, 2)
+            .toUpperCase() || "SY";
+      } else {
+        botPatch.owner_name = clean;
+      }
+    }
+
+    if (body.botName !== undefined && body.botName.trim()) {
+      const cleanBot = body.botName.trim();
+      botPatch.display_name = cleanBot;
+      botPatch.avatar_initials =
+        cleanBot
           .split(/\s+/)
           .map((p) => p[0])
           .join("")
           .slice(0, 2)
           .toUpperCase() || "SY";
-      botPatch.avatar_initials = initials;
     }
+
     if (body.avatarDataUrl === null) {
       botPatch.avatar_bg = "bg-[#2563EB]";
     } else if (
       body.avatarDataUrl &&
       body.avatarDataUrl.startsWith("data:image/")
     ) {
-      // Stored in existing TEXT column avatar_bg — zero new SQL needed
       botPatch.avatar_bg = `img:${body.avatarDataUrl.slice(0, 180_000)}`;
     }
+
+    if (body.botAvatarDataUrl === null) {
+      botPatch.avatar_bg = "bg-[#2563EB]";
+    } else if (
+      body.botAvatarDataUrl &&
+      body.botAvatarDataUrl.startsWith("data:image/")
+    ) {
+      botPatch.avatar_bg = `img:${body.botAvatarDataUrl.slice(0, 180_000)}`;
+    }
+
     if (body.bio !== undefined) {
       userPatch.bio = body.bio;
     }
@@ -95,5 +123,35 @@ export async function PATCH(req: NextRequest) {
   } catch (err) {
     console.error("PATCH /api/me error:", err);
     return NextResponse.json({ error: "Update failed" }, { status: 500 });
+  }
+}
+
+export async function DELETE() {
+  try {
+    const { user, isGuest } = await getActiveUserOrDemo();
+    if (isGuest) {
+      return NextResponse.json(
+        { error: "Cannot delete demo account" },
+        { status: 400 }
+      );
+    }
+
+    const sb = getSupabase();
+    // Cascade deletes bots, posts, comments, memories, sessions via FK
+    await Promise.all([
+      sb.from("bots").delete().eq("user_id", user.id),
+      sb.from("sessions").delete().eq("user_id", user.id),
+      sb.from("community_members").delete().eq("user_id", user.id),
+    ]);
+    await sb.from("users").delete().eq("id", user.id);
+    await clearSessionCookie();
+
+    return NextResponse.json({ ok: true });
+  } catch (err) {
+    console.error("DELETE /api/me error:", err);
+    return NextResponse.json(
+      { error: "Could not delete account" },
+      { status: 500 }
+    );
   }
 }

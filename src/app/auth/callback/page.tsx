@@ -1,11 +1,9 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
 import Link from "next/link";
 
 export default function OAuthCallbackPage() {
-  const router = useRouter();
   const [status, setStatus] = useState("Finishing sign in…");
   const [error, setError] = useState("");
 
@@ -38,6 +36,7 @@ export default function OAuthCallbackPage() {
       try {
         const res = await fetch("/api/auth/oauth-session", {
           method: "POST",
+          credentials: "include",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ accessToken }),
         });
@@ -47,8 +46,8 @@ export default function OAuthCallbackPage() {
           setStatus("");
           return;
         }
-        router.replace("/");
-        router.refresh();
+        // Full reload ensures DaycareProvider boots cleanly with the new httpOnly session cookie
+        window.location.replace("/");
       } catch {
         setError("Network error while signing in.");
         setStatus("");
@@ -56,7 +55,7 @@ export default function OAuthCallbackPage() {
     };
 
     void run();
-  }, [router]);
+  }, []);
 
   return (
     <div className="min-h-[60vh] flex items-center justify-center px-6">

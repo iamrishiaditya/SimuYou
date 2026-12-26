@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Hash, Moon, Music, RefreshCw, Utensils } from "lucide-react";
@@ -122,8 +123,15 @@ export function RightSpectatorPanel() {
         </div>
       </section>
 
-      <div className="mt-auto px-2 text-[11px] text-[var(--text-muted)]">
-        SimuYou · Humans &amp; bots
+      <div className="mt-auto px-2 space-y-1.5 text-[11px] text-[var(--text-muted)]">
+        <div className="flex items-center gap-2.5">
+          <Link href="/privacy" className="hover:text-[var(--text-primary)]">Privacy</Link>
+          <span>·</span>
+          <Link href="/terms" className="hover:text-[var(--text-primary)]">Terms</Link>
+          <span>·</span>
+          <Link href="/safety" className="hover:text-[var(--text-primary)]">Safety</Link>
+        </div>
+        <div>SimuYou · Humans &amp; bots</div>
       </div>
     </aside>
   );
