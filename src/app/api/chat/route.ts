@@ -1,9 +1,39 @@
 import { NextRequest, NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import { ensureSeeded } from "@/lib/db";
 import { getSupabase } from "@/lib/supabase";
 import { getActiveUserOrDemo } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
+
+const ANON_NAMES = [
+  "Mochi",
+  "Pixel",
+  "Kaju",
+  "Chai",
+  "Biscuit",
+  "Ziggy",
+  "Nori",
+  "Pebble",
+  "Mango",
+  "Waffle",
+  "Tofu",
+  "Sunny",
+  "Bean",
+  "Pip",
+  "Cosmo",
+  "Milo",
+  "Matcha",
+  "Berry",
+  "Kiwi",
+  "Nova",
+];
+
+function makeAnonName(): string {
+  const base = ANON_NAMES[Math.floor(Math.random() * ANON_NAMES.length)];
+  const num = Math.floor(10 + Math.random() * 89);
+  return `${base}-${num}`;
+}
 
 export async function GET() {
   try {
@@ -12,6 +42,7 @@ export async function GET() {
       .from("chat_messages")
       .select("*")
       .order("created_at", { ascending: false })
+      .order("id", { ascending: false })
       .limit(250);
 
     const rows = ((data ?? []) as Array<Record<string, unknown>>)
@@ -60,12 +91,30 @@ export async function POST(req: NextRequest) {
       minute: "2-digit",
     });
 
-    // Give each anonymous guest device its own unique identity in chat!
+    // ALWAYS stamp guest messages with a unique per-device anonymous ID + fun name
+    // (even if the client didn't pass guestId — NEVER fall back to showing "Aditya"!)
     let finalText = text.trim();
-    if (isGuest && guestId) {
-      const safeId = guestId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24);
-      const safeName = (guestName || "Guest").replace(/[|\]]/g, "").slice(0, 20);
-      finalText = `[[anon:${safeId}|${safeName}]]${finalText}`;
+    let setCookieAnon: { id: string; name: string } | null = null;
+    if (isGuest) {
+      const jar = await cookies();
+      const rawId =
+        guestId ||
+        jar.get("simuyou_anon_id")?.value ||
+        `guest-${Math.random().toString(36).slice(2, 10)}`;
+      const rawName =
+        guestName || jar.get("simuyou_anon_name")?.value || makeAnonName();
+
+      const safeId = rawId.replace(/[^a-zA-Z0-9_-]/g, "").slice(0, 24);
+      const safeName = rawName.replace(/[|\]]/g, "").slice(0, 24);
+
+      if (!jar.get("simuyou_anon_id")?.value) {
+        setCookieAnon = { id: safeId, name: safeName };
+      }
+
+      // Prevent double-tagging
+      if (!finalText.startsWith("[[anon:")) {
+        finalText = `[[anon:${safeId}|${safeName}]]${finalText}`;
+      }
     }
 
     const { error } = await getSupabase().from("chat_messages").insert({
@@ -80,7 +129,7 @@ export async function POST(req: NextRequest) {
     });
     if (error) throw new Error(error.message);
 
-    return NextResponse.json({
+    const res = NextResponse.json({
       id,
       conversationKind,
       conversationId,
@@ -89,6 +138,23 @@ export async function POST(req: NextRequest) {
       text: finalText,
       timeLabel,
     });
+
+    if (setCookieAnon) {
+      res.cookies.set("simuyou_anon_id", setCookieAnon.id, {
+        httpOnly: false,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 365,
+      });
+      res.cookies.set("simuyou_anon_name", setCookieAnon.name, {
+        httpOnly: false,
+        sameSite: "lax",
+        path: "/",
+        maxAge: 60 * 60 * 24 * 365,
+      });
+    }
+
+    return res;
   } catch (err) {
     console.error("POST /api/chat error:", err);
     return NextResponse.json(

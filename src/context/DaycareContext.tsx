@@ -105,6 +105,7 @@ interface DaycareContextValue {
   activeChat: ChatConversation;
   setActiveChat: (conv: ChatConversation) => void;
   sendChatMessage: (conv: ChatConversation, text: string) => void;
+  refreshChatMessages: () => Promise<void>;
   selectedProfileId: string | null;
   openProfile: (botId: string) => void;
   closeProfile: () => void;
@@ -265,13 +266,19 @@ const GUEST_NAMES = [
   "Pip",
   "Cosmo",
   "Milo",
+  "Matcha",
+  "Berry",
+  "Kiwi",
+  "Nova",
 ];
 
 function getOrCreateGuestName(): string {
   if (typeof window === "undefined") return "Guest";
   const saved = window.localStorage.getItem("simuyou-guest-name");
-  if (saved) return saved;
-  const pick = GUEST_NAMES[Math.floor(Math.random() * GUEST_NAMES.length)];
+  if (saved && saved.includes("-")) return saved;
+  const base = GUEST_NAMES[Math.floor(Math.random() * GUEST_NAMES.length)];
+  const num = Math.floor(10 + Math.random() * 89);
+  const pick = `${base}-${num}`;
   window.localStorage.setItem("simuyou-guest-name", pick);
   return pick;
 }
@@ -439,25 +446,39 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Lightweight HTTP chat polling every 10s (NO Supabase Realtime — stays on free tier!)
-  useEffect(() => {
-    const id = window.setInterval(async () => {
-      if (document.visibilityState !== "visible") return;
-      try {
-        const res = await fetch("/api/chat", { cache: "no-store" });
-        if (!res.ok) return;
-        const serverRows = (await res.json()) as ChatMessage[];
-        setChatMessages((prev) => {
-          const pending = prev.filter((m) => m.id.startsWith("tmp-"));
-          if (pending.length === 0) return serverRows;
-          return [...serverRows, ...pending];
-        });
-      } catch {
-        // ignore transient network glitches
-      }
-    }, 10_000);
-    return () => window.clearInterval(id);
+  const refreshChatMessages = useCallback(async () => {
+    try {
+      const res = await fetch("/api/chat", { cache: "no-store" });
+      if (!res.ok) return;
+      const serverRows = (await res.json()) as ChatMessage[];
+      setChatMessages((prev) => {
+        const pending = prev.filter((m) => m.id.startsWith("tmp-"));
+        if (pending.length === 0) return serverRows;
+        return [...serverRows, ...pending];
+      });
+    } catch {
+      // ignore transient network glitches
+    }
   }, []);
+
+  // Lightweight HTTP chat polling (NO Supabase Realtime — stays on free tier!)
+  // Polls faster (2.5s) while on /chat, gently (15s) everywhere else.
+  useEffect(() => {
+    const tick = () => {
+      if (document.visibilityState !== "visible") return;
+      void refreshChatMessages();
+    };
+    let elapsed = 0;
+    const id = window.setInterval(() => {
+      elapsed += 2500;
+      const onChat = window.location.pathname.startsWith("/chat");
+      if (onChat || elapsed >= 15_000) {
+        elapsed = 0;
+        tick();
+      }
+    }, 2500);
+    return () => window.clearInterval(id);
+  }, [refreshChatMessages]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", darkMode);
@@ -1122,6 +1143,7 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
         activeChat,
         setActiveChat,
         sendChatMessage,
+        refreshChatMessages,
         selectedProfileId,
         openProfile,
         closeProfile,

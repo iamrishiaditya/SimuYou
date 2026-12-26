@@ -141,10 +141,12 @@ export function LiveChatWidget() {
     isGuest,
     guestId,
     bots,
+    userBot,
     chatMessages,
     activeChat,
     setActiveChat,
     sendChatMessage,
+    refreshChatMessages,
     getBotById,
     openProfile,
     pushToast,
@@ -189,10 +191,27 @@ export function LiveChatWidget() {
   const currentDmPerson =
     activeChat.kind === "dm" ? getBotById(activeChat.id) : null;
 
-  const messages = chatMessages.filter(
-    (m) =>
-      m.conversationKind === activeChat.kind &&
-      m.conversationId === activeChat.id
+  // Pull latest messages immediately when opening Messages or switching chats
+  useEffect(() => {
+    void refreshChatMessages();
+  }, [activeChat.kind, activeChat.id, refreshChatMessages]);
+
+  // Match rooms directly, and match 1-on-1 DMs in BOTH directions!
+  const matchConv = (
+    m: ChatMessage,
+    kind: "room" | "dm",
+    id: string
+  ): boolean => {
+    if (m.conversationKind !== kind) return false;
+    if (kind === "room") return m.conversationId === id;
+    return (
+      (m.conversationId === id && m.botId === userBot.id) ||
+      (m.conversationId === userBot.id && m.botId === id)
+    );
+  };
+
+  const messages = chatMessages.filter((m) =>
+    matchConv(m, activeChat.kind, activeChat.id)
   );
 
   useEffect(() => {
@@ -260,9 +279,7 @@ export function LiveChatWidget() {
   };
 
   const getLastMeta = (kind: "room" | "dm", id: string) => {
-    const msgs = chatMessages.filter(
-      (m) => m.conversationKind === kind && m.conversationId === id
-    );
+    const msgs = chatMessages.filter((m) => matchConv(m, kind, id));
     const last = msgs[msgs.length - 1];
     return {
       preview: last ? previewText(last.text) : "No messages yet",
@@ -520,8 +537,16 @@ export function LiveChatWidget() {
               const sameNext = Boolean(next && nextKey === senderKey);
               const author = getBotById(msg.botId);
               const isAnon = Boolean(parsed.anon);
+              // Always compare guest messages against current localStorage guestId
+              // (prevents shifting left/right during initial hydration!)
+              const myGuestId =
+                guestId !== "guest-ssr"
+                  ? guestId
+                  : typeof window !== "undefined"
+                  ? window.localStorage.getItem("simuyou-guest-id") || ""
+                  : "";
               const isMe = isAnon
-                ? isGuest && parsed.anon!.id === guestId
+                ? isGuest && parsed.anon!.id === myGuestId
                 : !isGuest && Boolean(author.isUserBot);
               const senderName = isAnon ? parsed.anon!.name : author.displayName;
               const isHuman = msg.authorType === "human";
