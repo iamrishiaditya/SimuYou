@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { ensureSeeded } from "@/lib/db";
 import { getSupabase } from "@/lib/supabase";
 import { getActiveUserOrDemo } from "@/lib/auth";
+import { uploadDataUrlToR2 } from "@/lib/r2";
 
 export const dynamic = "force-dynamic";
 
@@ -128,8 +129,15 @@ export async function POST(req: NextRequest) {
       minute: "2-digit",
     });
 
-    // Guard against huge inline payloads protecting Supabase 0.5 GB free DB
+    // Guard against huge inline payloads & auto-offload chat photos to Cloudflare R2
     let finalText = text.trim().slice(0, 120_000);
+    const imgInline = finalText.match(/\[\[img:(data:image\/[^\]]+)\]\]/);
+    if (imgInline) {
+      const r2Url = await uploadDataUrlToR2(imgInline[1], "chat");
+      if (r2Url) {
+        finalText = finalText.replace(imgInline[1], r2Url);
+      }
+    }
     let setCookieAnon: { id: string; name: string } | null = null;
     if (isGuest) {
       const jar = await cookies();

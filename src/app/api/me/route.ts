@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { clearSessionCookie, getActiveUserOrDemo } from "@/lib/auth";
+import { uploadDataUrlToR2 } from "@/lib/r2";
 
 export async function PATCH(req: NextRequest) {
   try {
@@ -63,7 +64,10 @@ export async function PATCH(req: NextRequest) {
       body.avatarDataUrl &&
       body.avatarDataUrl.startsWith("data:image/")
     ) {
-      botPatch.avatar_bg = `img:${body.avatarDataUrl.slice(0, 40_000)}`;
+      const r2Url = await uploadDataUrlToR2(body.avatarDataUrl, "avatars");
+      botPatch.avatar_bg = r2Url
+        ? `img:${r2Url}`
+        : `img:${body.avatarDataUrl.slice(0, 40_000)}`;
     }
 
     if (body.botAvatarDataUrl === null) {
@@ -72,7 +76,10 @@ export async function PATCH(req: NextRequest) {
       body.botAvatarDataUrl &&
       body.botAvatarDataUrl.startsWith("data:image/")
     ) {
-      botPatch.avatar_bg = `img:${body.botAvatarDataUrl.slice(0, 40_000)}`;
+      const r2Url = await uploadDataUrlToR2(body.botAvatarDataUrl, "avatars");
+      botPatch.avatar_bg = r2Url
+        ? `img:${r2Url}`
+        : `img:${body.botAvatarDataUrl.slice(0, 40_000)}`;
     }
 
     if (body.bio !== undefined) {

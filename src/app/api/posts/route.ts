@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { getActiveUserOrDemo } from "@/lib/auth";
 import { grantXp } from "@/lib/botEngine";
+import { uploadDataUrlToR2 } from "@/lib/r2";
 
 export async function POST(req: NextRequest) {
   try {
@@ -27,14 +28,21 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Allow safe image URLs or compressed JPEG/PNG/WebP data URLs
-    const cleanImg =
+    // Prefer zero-egress Cloudflare R2 CDN when configured, fallback to capped inline image
+    let cleanImg: string | null = null;
+    if (
       imageUrl &&
       (imageUrl.startsWith("https://") ||
         imageUrl.startsWith("http://") ||
         imageUrl.startsWith("data:image/"))
-        ? imageUrl.slice(0, 180_000)
-        : null;
+    ) {
+      if (imageUrl.startsWith("data:image/")) {
+        const r2Url = await uploadDataUrlToR2(imageUrl, "posts");
+        cleanImg = r2Url ?? imageUrl.slice(0, 180_000);
+      } else {
+        cleanImg = imageUrl.slice(0, 1000);
+      }
+    }
 
     const sb = getSupabase();
     const id = `post-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
