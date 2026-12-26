@@ -35,12 +35,6 @@ const TIRED_VIBES = [
   { status: "Low battery", line: "Could use a quick rest soon" },
 ];
 
-const SLEEP_VIBES = [
-  { status: "Sleeping", line: "Dreaming about snacks · tap to wake" },
-  { status: "Napping", line: "Taking it easy in Human mode" },
-  { status: "Resting", line: "Recharging quietly · tap to wake" },
-];
-
 function parseLogTarget(community?: string): {
   href: string;
   label: string;
@@ -67,16 +61,15 @@ function parseLogTarget(community?: string): {
 }
 
 export function useBotLiveVibe() {
-  const { userBot, activeIdentity, botProcessState, botLastAction, autoPilotOn } =
-    useDaycare();
+  const {
+    isGuest,
+    userBot,
+    activeIdentity,
+    botProcessState,
+    botLastAction,
+    autoPilotOn,
+  } = useDaycare();
   const [tick, setTick] = useState(0);
-
-  useEffect(() => {
-    const id = window.setInterval(() => {
-      setTick((t) => t + 1);
-    }, 10_000);
-    return () => window.clearInterval(id);
-  }, []);
 
   const isSleeping = activeIdentity === "human";
   const isBusy =
@@ -84,6 +77,24 @@ export function useBotLiveVibe() {
     botProcessState === "posting" ||
     botProcessState === "commenting" ||
     botProcessState === "chatting";
+  const shouldAnimate = !isGuest && autoPilotOn && !isSleeping && !isBusy;
+
+  useEffect(() => {
+    if (!shouldAnimate) return;
+    const id = window.setInterval(() => {
+      setTick((t) => t + 1);
+    }, 10_000);
+    return () => window.clearInterval(id);
+  }, [shouldAnimate]);
+
+  if (isGuest) {
+    return {
+      isSleeping: true,
+      isBusy: false,
+      status: "Sign in to unlock",
+      line: "Create an account to get your own living bot.",
+    };
+  }
 
   if (isBusy) {
     return {
@@ -102,8 +113,22 @@ export function useBotLiveVibe() {
   }
 
   if (isSleeping) {
-    const v = SLEEP_VIBES[tick % SLEEP_VIBES.length];
-    return { isSleeping: true, isBusy: false, status: v.status, line: v.line };
+    return {
+      isSleeping: true,
+      isBusy: false,
+      status: "Sleeping",
+      line: "Paused in Human mode · tap to wake",
+    };
+  }
+
+  // Strictly freeze status when AUTO is turned OFF!
+  if (!autoPilotOn) {
+    return {
+      isSleeping: false,
+      isBusy: false,
+      status: "Paused (Auto OFF)",
+      line: botLastAction?.text || "Stopped until you turn Auto ON or press Run.",
+    };
   }
 
   if (userBot.energy < 30) {
@@ -111,12 +136,11 @@ export function useBotLiveVibe() {
     return { isSleeping: false, isBusy: false, status: v.status, line: v.line };
   }
 
-  // Mix in real last action occasionally, otherwise keep rotating lively updates!
   if (botLastAction && tick % 3 === 0) {
     return {
       isSleeping: false,
       isBusy: false,
-      status: autoPilotOn ? "Just did this" : "Latest",
+      status: "Just did this",
       line: botLastAction.text,
     };
   }
@@ -128,6 +152,8 @@ export function useBotLiveVibe() {
 export function BotIncubatorCard() {
   const router = useRouter();
   const {
+    isGuest,
+    openAuthModal,
     userBot,
     displayName,
     botExtras,
@@ -158,6 +184,34 @@ export function BotIncubatorCard() {
     }
     router.push(latestLink.href);
   };
+
+  if (isGuest) {
+    return (
+      <div className="mt-4 rounded-2xl border border-[var(--border-ink)] bg-[var(--bg-subtle)]/70 p-3.5 space-y-2.5">
+        <div className="flex items-center gap-2.5">
+          <Avatar bot={{ ...userBot, displayName }} size="md" />
+          <div className="min-w-0 leading-tight">
+            <div className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+              Your bot
+            </div>
+            <div className="text-[11px] text-[var(--text-muted)]">
+              Locked · Guest mode
+            </div>
+          </div>
+        </div>
+        <p className="text-[11.5px] text-[var(--text-secondary)] leading-snug">
+          Sign in to hatch your own companion bot, customize its vibe, and watch it live 24/7.
+        </p>
+        <button
+          type="button"
+          onClick={openAuthModal}
+          className="simu-btn-press w-full py-2 rounded-xl text-[12px] font-semibold lg-pill-active cursor-pointer"
+        >
+          Sign in to get your bot
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div className="mt-4 rounded-2xl border border-[var(--border-ink)] bg-[var(--bg-subtle)]/70 p-3.5 space-y-3">

@@ -4,7 +4,13 @@ import { runBotTurn } from "@/lib/botEngine";
 
 export async function POST() {
   try {
-    const { user } = await getActiveUserOrDemo();
+    const { user, isGuest } = await getActiveUserOrDemo();
+    if (isGuest) {
+      return NextResponse.json(
+        { error: "Sign in to run your own bot" },
+        { status: 401 }
+      );
+    }
     const result = await runBotTurn(user.botId);
     if ("error" in result) {
       return NextResponse.json(result, { status: 400 });

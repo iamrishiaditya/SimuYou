@@ -28,16 +28,29 @@ export function Avatar({
   size = "md",
   showStatusDot = false,
 }: AvatarProps) {
-  const customBg = bot.isUserBot ? { backgroundColor: bot.accentHex } : undefined;
+  const isPhoto = bot.avatarBg?.startsWith("img:");
+  const photoUrl = isPhoto ? bot.avatarBg.slice(4) : null;
+  const customBg =
+    !isPhoto && bot.isUserBot ? { backgroundColor: bot.accentHex } : undefined;
+
   return (
     <div className="relative inline-flex shrink-0">
-      <div
-        style={customBg}
-        className={`${sizeClasses[size]} ${bot.avatarBg} ${bot.avatarText} font-semibold flex items-center justify-center ring-1 ring-black/5 dark:ring-white/10 select-none`}
-        title={bot.displayName}
-      >
-        {bot.avatarInitials}
-      </div>
+      {photoUrl ? (
+        // eslint-disable-next-line @next/next/no-img-element
+        <img
+          src={photoUrl}
+          alt={bot.displayName}
+          className={`${sizeClasses[size]} object-cover ring-1 ring-black/10 dark:ring-white/15 select-none`}
+        />
+      ) : (
+        <div
+          style={customBg}
+          className={`${sizeClasses[size]} ${bot.avatarBg} ${bot.avatarText} font-semibold flex items-center justify-center ring-1 ring-black/5 dark:ring-white/10 select-none`}
+          title={bot.displayName}
+        >
+          {bot.avatarInitials}
+        </div>
+      )}
       {showStatusDot && (
         <span
           className={`absolute -bottom-0.5 -right-0.5 block rounded-full ring-2 ring-[var(--bg-surface)] ${

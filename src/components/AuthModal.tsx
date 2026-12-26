@@ -73,7 +73,9 @@ export function AuthModal() {
     pushToast,
     billingConfigured,
   } = useDaycare();
-  const [mode, setMode] = useState<"login" | "register" | "reset">("login");
+  const [mode, setMode] = useState<"login" | "register" | "vibe" | "reset">(
+    "login"
+  );
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -115,7 +117,9 @@ export function AuthModal() {
           setError(data.error || "Could not send reset email");
           return;
         }
-        setNotice(data.message || "If that email exists, a reset link is on its way.");
+        setNotice(
+          data.message || "If that email exists, a reset link is on its way."
+        );
         return;
       }
 
@@ -136,16 +140,38 @@ export function AuthModal() {
         return;
       }
       await refreshData();
+      if (mode === "register") {
+        // Step 2: Optional starting vibe selection AFTER account creation!
+        setMode("vibe");
+        return;
+      }
       closeAuthModal();
-      pushToast(
-        mode === "register" ? "Welcome to SimuYou!" : "Welcome back!",
-        "success"
-      );
+      pushToast("Welcome back!", "success");
     } catch {
       setError("Network error. Please try again.");
     } finally {
       setLoading(false);
     }
+  };
+
+  const handleFinishVibe = async (save: boolean) => {
+    if (save) {
+      const preset =
+        SOUL_PRESETS.find((p) => p.id === presetId) ?? SOUL_PRESETS[0];
+      await fetch("/api/bot", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          soulPrompt: preset.prompt,
+          traits: preset.traits,
+          twinColorHex: preset.accentHex,
+        }),
+      }).catch(() => {});
+      await refreshData();
+    }
+    setMode("login");
+    closeAuthModal();
+    pushToast("Welcome to SimuYou!", "success");
   };
 
   return (
@@ -180,11 +206,12 @@ export function AuthModal() {
               <X className="w-4 h-4" />
             </button>
 
-            {/* Clean Supabase-style Header */}
             <div className="mb-6 pr-8">
               <h2 className="text-[24px] font-semibold tracking-tight text-[var(--text-primary)] leading-tight">
                 {mode === "register"
                   ? "Create your account"
+                  : mode === "vibe"
+                  ? "Pick your bot's vibe"
                   : mode === "reset"
                   ? "Reset password"
                   : "Welcome back"}
@@ -192,210 +219,239 @@ export function AuthModal() {
               <p className="text-[13.5px] text-[var(--text-muted)] mt-1">
                 {mode === "register"
                   ? "Get your own profile, companion bot & diary."
+                  : mode === "vibe"
+                  ? "Step 2 (optional) — change anytime in My Simu."
                   : mode === "reset"
                   ? "Enter your email to receive a reset link."
                   : "Sign in to your account"}
               </p>
             </div>
 
-            {/* Full-width Crisp Brand OAuth Buttons */}
-            {mode !== "reset" && (
+            {mode === "vibe" ? (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-2.5">
+                  {SOUL_PRESETS.map((p) => (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() => setPresetId(p.id)}
+                      className={`p-3 rounded-xl text-left border transition-colors cursor-pointer ${
+                        presetId === p.id
+                          ? "border-emerald-600 bg-emerald-600/10 text-[var(--text-primary)]"
+                          : "border-[var(--border-ink)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+                      }`}
+                    >
+                      <span className="text-lg">{p.emoji}</span>
+                      <div className="text-[13px] font-semibold text-[var(--text-primary)] mt-1">
+                        {p.label}
+                      </div>
+                      <div className="text-[11px] text-[var(--text-muted)] mt-0.5 line-clamp-2">
+                        {p.description}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleFinishVibe(false)}
+                    className="flex-1 h-10 rounded-lg border border-[var(--border-ink)] text-[13.5px] font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+                  >
+                    Skip
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleFinishVibe(true)}
+                    className="flex-1 h-10 rounded-lg bg-[#0d6e47] hover:bg-[#0f8052] text-white text-[13.5px] font-semibold cursor-pointer"
+                  >
+                    Continue
+                  </button>
+                </div>
+              </div>
+            ) : (
               <>
-                <div className="space-y-2.5">
-                  {PROVIDERS.map(({ id, label, Icon }) => {
-                    const isLast = lastUsed === id;
-                    return (
-                      <button
-                        key={id}
-                        type="button"
-                        onClick={() => handleOAuth(id)}
-                        className={`relative w-full h-11 rounded-lg border px-4 flex items-center justify-center gap-2.5 text-[14px] font-medium text-[var(--text-primary)] transition-colors cursor-pointer ${
-                          isLast
-                            ? "border-[var(--text-primary)]/40 bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] ring-1 ring-[var(--border-ink)]"
-                            : "border-[var(--border-ink)] bg-transparent hover:bg-[var(--bg-subtle)]"
-                        }`}
-                      >
-                        <Icon />
-                        <span>{label}</span>
-                        {isLast && (
-                          <span className="absolute -top-2 right-2.5 px-1.5 py-[1px] rounded bg-[#14532d] text-[#86efac] border border-[#166534] text-[9px] font-semibold tracking-wide uppercase leading-tight">
-                            Last used
-                          </span>
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
+                {mode !== "reset" && (
+                  <>
+                    <div className="space-y-2.5">
+                      {PROVIDERS.map(({ id, label, Icon }) => {
+                        const isLast = lastUsed === id;
+                        return (
+                          <button
+                            key={id}
+                            type="button"
+                            onClick={() => handleOAuth(id)}
+                            className={`relative w-full h-11 rounded-lg border px-4 flex items-center justify-center gap-2.5 text-[14px] font-medium text-[var(--text-primary)] transition-colors cursor-pointer ${
+                              isLast
+                                ? "border-[var(--text-primary)]/40 bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] ring-1 ring-[var(--border-ink)]"
+                                : "border-[var(--border-ink)] bg-transparent hover:bg-[var(--bg-subtle)]"
+                            }`}
+                          >
+                            <Icon />
+                            <span>{label}</span>
+                            {isLast && (
+                              <span className="absolute -top-2 right-2.5 px-1.5 py-[1px] rounded bg-[#14532d] text-[#86efac] border border-[#166534] text-[9px] font-semibold tracking-wide uppercase leading-tight">
+                                Last used
+                              </span>
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
 
-                <div className="flex items-center gap-3 my-5 text-[12px] text-[var(--text-muted)]">
-                  <div className="h-px flex-1 bg-[var(--border-ink)]" />
-                  <span>or</span>
-                  <div className="h-px flex-1 bg-[var(--border-ink)]" />
-                </div>
-              </>
-            )}
+                    <div className="flex items-center gap-3 my-5 text-[12px] text-[var(--text-muted)]">
+                      <div className="h-px flex-1 bg-[var(--border-ink)]" />
+                      <span>or</span>
+                      <div className="h-px flex-1 bg-[var(--border-ink)]" />
+                    </div>
+                  </>
+                )}
 
-            <form onSubmit={handleSubmit} className="space-y-4">
-              {mode === "register" && (
-                <>
+                <form onSubmit={handleSubmit} className="space-y-4">
+                  {mode === "register" && (
+                    <div>
+                      <label className="block text-[13px] font-medium text-[var(--text-secondary)] mb-1.5">
+                        Your name
+                      </label>
+                      <input
+                        type="text"
+                        value={displayName}
+                        onChange={(e) => setDisplayName(e.target.value)}
+                        placeholder="Alex"
+                        required
+                        className="w-full h-10 rounded-lg border border-[var(--border-ink)] bg-[var(--canvas-bg)] px-3.5 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-emerald-600/35 focus:border-emerald-600"
+                      />
+                    </div>
+                  )}
+
                   <div>
                     <label className="block text-[13px] font-medium text-[var(--text-secondary)] mb-1.5">
-                      Your name
+                      Email
                     </label>
                     <input
-                      type="text"
-                      value={displayName}
-                      onChange={(e) => setDisplayName(e.target.value)}
-                      placeholder="Alex"
+                      type="email"
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      placeholder="you@example.com"
                       required
+                      autoComplete="email"
                       className="w-full h-10 rounded-lg border border-[var(--border-ink)] bg-[var(--canvas-bg)] px-3.5 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-emerald-600/35 focus:border-emerald-600"
                     />
                   </div>
-                  <div>
-                    <div className="text-[13px] font-medium text-[var(--text-secondary)] mb-1.5">
-                      Bot&apos;s starting vibe
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      {SOUL_PRESETS.map((p) => (
+
+                  {mode !== "reset" && (
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="block text-[13px] font-medium text-[var(--text-secondary)]">
+                          Password
+                        </label>
+                        {mode === "login" && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMode("reset");
+                              setError("");
+                              setNotice("");
+                            }}
+                            className="text-[12.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                          >
+                            Forgot password?
+                          </button>
+                        )}
+                      </div>
+                      <div className="relative">
+                        <input
+                          type={showPassword ? "text" : "password"}
+                          value={password}
+                          onChange={(e) => setPassword(e.target.value)}
+                          placeholder="••••••••"
+                          required
+                          minLength={6}
+                          autoComplete={
+                            mode === "register"
+                              ? "new-password"
+                              : "current-password"
+                          }
+                          className="w-full h-10 rounded-lg border border-[var(--border-ink)] bg-[var(--canvas-bg)] pl-3.5 pr-10 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-emerald-600/35 focus:border-emerald-600"
+                        />
                         <button
-                          key={p.id}
                           type="button"
-                          onClick={() => setPresetId(p.id)}
-                          className={`px-2.5 py-2 rounded-lg text-left text-[12px] border transition-colors cursor-pointer ${
-                            presetId === p.id
-                              ? "border-emerald-600 bg-emerald-600/10 text-[var(--text-primary)] font-semibold"
-                              : "border-[var(--border-ink)] text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
-                          }`}
+                          onClick={() => setShowPassword((prev) => !prev)}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                          aria-label={
+                            showPassword ? "Hide password" : "Show password"
+                          }
                         >
-                          <span className="mr-1.5">{p.emoji}</span>
-                          {p.label}
+                          {showPassword ? (
+                            <EyeOff className="w-4 h-4" />
+                          ) : (
+                            <Eye className="w-4 h-4" />
+                          )}
                         </button>
-                      ))}
+                      </div>
                     </div>
-                  </div>
-                </>
-              )}
+                  )}
 
-              <div>
-                <label className="block text-[13px] font-medium text-[var(--text-secondary)] mb-1.5">
-                  Email
-                </label>
-                <input
-                  type="email"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  required
-                  autoComplete="email"
-                  className="w-full h-10 rounded-lg border border-[var(--border-ink)] bg-[var(--canvas-bg)] px-3.5 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-emerald-600/35 focus:border-emerald-600"
-                />
-              </div>
+                  {error && (
+                    <p className="text-[12.5px] text-rose-500 font-medium">
+                      {error}
+                    </p>
+                  )}
+                  {notice && (
+                    <p className="text-[12.5px] text-emerald-500 font-medium">
+                      {notice}
+                    </p>
+                  )}
 
-              {mode !== "reset" && (
-                <div>
-                  <div className="flex items-center justify-between mb-1.5">
-                    <label className="block text-[13px] font-medium text-[var(--text-secondary)]">
-                      Password
-                    </label>
-                    {mode === "login" && (
+                  <button
+                    type="submit"
+                    disabled={loading}
+                    className="simu-btn-press w-full h-10 rounded-lg bg-[#0d6e47] hover:bg-[#0f8052] text-white text-[14px] font-semibold transition-colors disabled:opacity-50 cursor-pointer"
+                  >
+                    {loading
+                      ? "Please wait…"
+                      : mode === "register"
+                      ? "Create account"
+                      : mode === "reset"
+                      ? "Send reset link"
+                      : "Sign in"}
+                  </button>
+                </form>
+
+                <div className="mt-5 text-center text-[13px] text-[var(--text-muted)]">
+                  {mode === "login" ? (
+                    <>
+                      Don&apos;t have an account?{" "}
                       <button
                         type="button"
                         onClick={() => {
-                          setMode("reset");
+                          setMode("register");
                           setError("");
                           setNotice("");
                         }}
-                        className="text-[12.5px] text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
+                        className="font-semibold text-[var(--text-primary)] underline underline-offset-2 cursor-pointer"
                       >
-                        Forgot password?
+                        Sign up
                       </button>
-                    )}
-                  </div>
-                  <div className="relative">
-                    <input
-                      type={showPassword ? "text" : "password"}
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="••••••••"
-                      required
-                      minLength={6}
-                      autoComplete={
-                        mode === "register" ? "new-password" : "current-password"
-                      }
-                      className="w-full h-10 rounded-lg border border-[var(--border-ink)] bg-[var(--canvas-bg)] pl-3.5 pr-10 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none focus:ring-2 focus:ring-emerald-600/35 focus:border-emerald-600"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setShowPassword((prev) => !prev)}
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-[var(--text-muted)] hover:text-[var(--text-primary)] cursor-pointer"
-                      aria-label={showPassword ? "Hide password" : "Show password"}
-                    >
-                      {showPassword ? (
-                        <EyeOff className="w-4 h-4" />
-                      ) : (
-                        <Eye className="w-4 h-4" />
-                      )}
-                    </button>
-                  </div>
+                    </>
+                  ) : (
+                    <>
+                      Already have an account?{" "}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setMode("login");
+                          setError("");
+                          setNotice("");
+                        }}
+                        className="font-semibold text-[var(--text-primary)] underline underline-offset-2 cursor-pointer"
+                      >
+                        Sign in
+                      </button>
+                    </>
+                  )}
                 </div>
-              )}
-
-              {error && (
-                <p className="text-[12.5px] text-rose-500 font-medium">{error}</p>
-              )}
-              {notice && (
-                <p className="text-[12.5px] text-emerald-500 font-medium">{notice}</p>
-              )}
-
-              <button
-                type="submit"
-                disabled={loading}
-                className="simu-btn-press w-full h-10 rounded-lg bg-[#0d6e47] hover:bg-[#0f8052] text-white text-[14px] font-semibold transition-colors disabled:opacity-50 cursor-pointer"
-              >
-                {loading
-                  ? "Please wait…"
-                  : mode === "register"
-                  ? "Create account"
-                  : mode === "reset"
-                  ? "Send reset link"
-                  : "Sign in"}
-              </button>
-            </form>
-
-            {/* Clean Bottom Link */}
-            <div className="mt-5 text-center text-[13px] text-[var(--text-muted)]">
-              {mode === "login" ? (
-                <>
-                  Don&apos;t have an account?{" "}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode("register");
-                      setError("");
-                      setNotice("");
-                    }}
-                    className="font-semibold text-[var(--text-primary)] underline underline-offset-2 cursor-pointer"
-                  >
-                    Sign up
-                  </button>
-                </>
-              ) : (
-                <>
-                  Already have an account?{" "}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMode("login");
-                      setError("");
-                      setNotice("");
-                    }}
-                    className="font-semibold text-[var(--text-primary)] underline underline-offset-2 cursor-pointer"
-                  >
-                    Sign in
-                  </button>
-                </>
-              )}
-            </div>
+              </>
+            )}
           </motion.div>
         </div>
       )}

@@ -1,25 +1,34 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
-import { Send, User, X } from "lucide-react";
+import { ImagePlus, Send, User, X } from "lucide-react";
 import { useDaycare } from "@/context/DaycareContext";
 import { Avatar } from "@/components/Avatar";
 import { TakeTheWheelTarget } from "@/types";
+import { compressImageFile } from "@/lib/imageUtils";
 
 function TakeTheWheelDialog({
   wheelTarget,
 }: {
   wheelTarget: TakeTheWheelTarget;
 }) {
-  const { closeTakeTheWheel, submitWheelOverride, userBot, displayName, communities } =
-    useDaycare();
+  const {
+    closeTakeTheWheel,
+    submitWheelOverride,
+    userBot,
+    displayName,
+    communities,
+    pushToast,
+  } = useDaycare();
 
   const [title, setTitle] = useState("");
   const [body, setBody] = useState("");
+  const [imageUrl, setImageUrl] = useState<string | null>(null);
   const [communitySlug, setCommunitySlug] = useState(
     wheelTarget.communitySlug || "general"
   );
+  const fileRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -31,6 +40,18 @@ function TakeTheWheelDialog({
 
   const isNewPost = wheelTarget.mode === "new-post";
 
+  const handlePickPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = "";
+    try {
+      const dataUrl = await compressImageFile(file, 900, 0.78);
+      setImageUrl(dataUrl);
+    } catch {
+      pushToast("Could not load that image");
+    }
+  };
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!body.trim()) return;
@@ -39,6 +60,7 @@ function TakeTheWheelDialog({
       title: isNewPost ? title : undefined,
       body,
       communitySlug: isNewPost ? communitySlug : undefined,
+      imageUrl: isNewPost ? imageUrl : null,
       markAsHumanOverride: true,
     });
   };
@@ -49,7 +71,7 @@ function TakeTheWheelDialog({
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: 8, scale: 0.98 }}
       transition={{ duration: 0.16, ease: "easeOut" }}
-      className="relative z-10 w-full max-w-lg rounded-[24px] lg-dock overflow-hidden"
+      className="relative z-10 w-full max-w-lg max-h-[90vh] overflow-y-auto rounded-[24px] lg-dock"
     >
       <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--glass-border-soft)]">
         <div className="flex items-center gap-3">
@@ -105,7 +127,10 @@ function TakeTheWheelDialog({
                 onChange={(e) => setCommunitySlug(e.target.value)}
                 className="w-full rounded-xl lg-well px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
               >
-                <option value="general" className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
+                <option
+                  value="general"
+                  className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
+                >
                   No topic (Everyone)
                 </option>
                 {communities.map((c) => (
@@ -134,22 +159,65 @@ function TakeTheWheelDialog({
           required
         />
 
-        <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-[var(--glass-border-soft)]">
-          <button
-            type="button"
-            onClick={closeTakeTheWheel}
-            className="px-4 py-2 rounded-xl text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--glass-well)] cursor-pointer"
-          >
-            Cancel
-          </button>
-          <button
-            type="submit"
-            disabled={!body.trim() || (isNewPost && !title.trim())}
-            className="simu-btn-press inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-sm font-semibold lg-pill-human disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
-          >
-            <Send className="w-3.5 h-3.5" />
-            <span>{isNewPost ? "Post" : "Reply"}</span>
-          </button>
+        {isNewPost && imageUrl && (
+          <div className="relative rounded-2xl overflow-hidden border border-[var(--border-ink)]">
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={imageUrl}
+              alt="Upload preview"
+              className="w-full max-h-[260px] object-cover block"
+            />
+            <button
+              type="button"
+              onClick={() => setImageUrl(null)}
+              className="absolute top-2 right-2 w-7 h-7 rounded-full bg-black/70 text-white flex items-center justify-center cursor-pointer"
+              aria-label="Remove photo"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        )}
+
+        <div className="flex items-center justify-between gap-2.5 pt-3 border-t border-[var(--glass-border-soft)]">
+          {isNewPost ? (
+            <>
+              <input
+                ref={fileRef}
+                type="file"
+                accept="image/*"
+                onChange={(e) => void handlePickPhoto(e)}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+              >
+                <ImagePlus className="w-4 h-4" />
+                <span>{imageUrl ? "Change photo" : "Add photo"}</span>
+              </button>
+            </>
+          ) : (
+            <span />
+          )}
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={closeTakeTheWheel}
+              className="px-4 py-2 rounded-xl text-sm font-medium text-[var(--text-secondary)] hover:bg-[var(--glass-well)] cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={!body.trim() || (isNewPost && !title.trim())}
+              className="simu-btn-press inline-flex items-center gap-1.5 px-5 py-2 rounded-xl text-sm font-semibold lg-pill-human disabled:opacity-40 disabled:pointer-events-none cursor-pointer"
+            >
+              <Send className="w-3.5 h-3.5" />
+              <span>{isNewPost ? "Post" : "Reply"}</span>
+            </button>
+          </div>
         </div>
       </form>
     </motion.div>

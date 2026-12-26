@@ -4,7 +4,13 @@ import { getActiveUserOrDemo } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
   try {
-    const { user } = await getActiveUserOrDemo();
+    const { user, isGuest } = await getActiveUserOrDemo();
+    if (isGuest) {
+      return NextResponse.json(
+        { error: "Sign in to rest your bot" },
+        { status: 401 }
+      );
+    }
     const { amount = 25, label = "Short rest" } = (await req.json()) as {
       amount?: number;
       label?: string;

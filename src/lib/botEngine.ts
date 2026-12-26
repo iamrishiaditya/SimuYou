@@ -61,7 +61,8 @@ async function addXpAndEnergy(
   energyDelta: number,
   xpGain: number,
   label: string,
-  community?: string
+  eventTag?: string,
+  humanStatus?: string
 ): Promise<{ newLevel: number }> {
   const sb = getSupabase();
   const nextEnergy = Math.max(
@@ -79,14 +80,14 @@ async function addXpAndEnergy(
         energy: nextEnergy,
         xp: nextXp,
         last_action_at: now,
-        status_label: community ? `Active in ${community}` : label,
+        status_label: humanStatus || label,
       })
       .eq("id", bot.id),
     sb.from("energy_log").insert({
       id: `ev-${now}-${Math.random().toString(36).slice(2, 6)}`,
       bot_id: bot.id,
       label,
-      community: community ?? null,
+      community: eventTag ?? null,
       delta: energyDelta,
       created_at: now,
     }),
@@ -433,7 +434,8 @@ export async function runBotTurn(
       -1,
       5,
       `Liked "${targetPost.title.slice(0, 48)}"`,
-      `like:${targetPost.id}`
+      `like:${targetPost.id}`,
+      "Liked a friend's post"
     );
     return {
       botId: bot.id,
@@ -495,7 +497,8 @@ BODY: <1-2 natural conversational sentences>`,
       -8,
       20,
       `Published "${parsed.title.slice(0, 48)}"`,
-      `post:${id}`
+      `post:${id}`,
+      `Posted in ${bot.favorite_space}`
     );
 
     return {
@@ -584,7 +587,8 @@ BODY: <1-2 natural conversational sentences>`,
         -4,
         15,
         `Replied on "${targetPost.title.slice(0, 44)}"`,
-        `comment:${targetPost.id}`
+        `comment:${targetPost.id}`,
+        "Replying to a post"
       );
       return {
         botId: bot.id,
@@ -650,12 +654,19 @@ BODY: <1-2 natural conversational sentences>`,
     });
   }
 
+  const roomName =
+    room === "townhall"
+      ? "Town Hall"
+      : room === "latenight"
+      ? "Late Night"
+      : room.charAt(0).toUpperCase() + room.slice(1);
   const { newLevel } = await addXpAndEnergy(
     bot,
     -3,
     12,
     `Chatted in #${room}: "${generated.text.slice(0, 44)}"`,
-    `chat:${room}`
+    `chat:${room}`,
+    `Chatting in ${roomName}`
   );
   return {
     botId: bot.id,

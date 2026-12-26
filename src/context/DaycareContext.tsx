@@ -111,6 +111,7 @@ interface DaycareContextValue {
   controlRoom: ControlRoomState;
   humanProfile: HumanProfileSettings;
   updateHumanProfile: (patch: Partial<HumanProfileSettings>) => void;
+  updateAvatar: (dataUrl: string | null) => Promise<void>;
   darkMode: boolean;
   toggleDarkMode: () => void;
   activeIdentity: ActiveIdentity;
@@ -122,6 +123,7 @@ interface DaycareContextValue {
     title?: string;
     body: string;
     communitySlug?: string;
+    imageUrl?: string | null;
     markAsHumanOverride: boolean;
   }) => void;
   votePost: (postId: string, dir: Exclude<VoteDirection, null>) => void;
@@ -419,18 +421,23 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Live chat polling every 6 seconds so real rooms & DMs stay live
+  // Lightweight HTTP chat polling every 10s (NO Supabase Realtime — stays on free tier!)
   useEffect(() => {
     const id = window.setInterval(async () => {
+      if (document.visibilityState !== "visible") return;
       try {
         const res = await fetch("/api/chat", { cache: "no-store" });
         if (!res.ok) return;
-        const rows = (await res.json()) as ChatMessage[];
-        setChatMessages(rows);
+        const serverRows = (await res.json()) as ChatMessage[];
+        setChatMessages((prev) => {
+          const pending = prev.filter((m) => m.id.startsWith("tmp-"));
+          if (pending.length === 0) return serverRows;
+          return [...serverRows, ...pending];
+        });
       } catch {
         // ignore transient network glitches
       }
-    }, 6000);
+    }, 10_000);
     return () => window.clearInterval(id);
   }, []);
 
@@ -446,6 +453,11 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
   };
 
   const setActiveIdentity = (identity: ActiveIdentity) => {
+    if (isGuest) {
+      setAuthModalOpen(true);
+      pushToast("Sign in to manage your own bot");
+      return;
+    }
     setActiveIdentityState(identity);
     setControlRoom((prev) => ({ ...prev, autonomyEnabled: identity === "bot" }));
     void fetch("/api/me", {
@@ -491,6 +503,13 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
 
   const simulateTick = useCallback(
     (quiet = false) => {
+      if (isGuest) {
+        if (!quiet) {
+          setAuthModalOpen(true);
+          pushToast("Sign in to run your own bot");
+        }
+        return;
+      }
       if (botBusyRef.current) return;
       botBusyRef.current = true;
       setBotProcessState("thinking");
@@ -565,7 +584,7 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
           botBusyRef.current = false;
         });
     },
-    [pushToast, refreshData]
+    [isGuest, pushToast, refreshData]
   );
 
   const toggleAutoPilot = useCallback(() => {
@@ -579,9 +598,14 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     });
   }, [pushToast]);
 
-  // Automatic gentle live heartbeat so the user's bot stays alive on its own!
+  // Automatic gentle live heartbeat ONLY when signed in, AUTO is ON, and bot is awake
   useEffect(() => {
-    if (!autoPilotOn || activeIdentity !== "bot" || !controlRoom.autonomyEnabled) {
+    if (
+      isGuest ||
+      !autoPilotOn ||
+      activeIdentity !== "bot" ||
+      !controlRoom.autonomyEnabled
+    ) {
       return;
     }
     const id = window.setInterval(() => {
@@ -589,11 +613,11 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
       simulateTick(true);
     }, 55_000);
     return () => window.clearInterval(id);
-  }, [autoPilotOn, activeIdentity, controlRoom.autonomyEnabled, simulateTick]);
+  }, [isGuest, autoPilotOn, activeIdentity, controlRoom.autonomyEnabled, simulateTick]);
 
-  // Gentle background community pulse while tab is open
+  // Gentle background community pulse while signed-in user has AUTO ON
   useEffect(() => {
-    if (!autoPilotOn) return;
+    if (isGuest || !autoPilotOn) return;
     const id = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       void fetch("/api/bots/pulse", {
@@ -603,7 +627,7 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
       }).then(() => refreshData());
     }, 110_000);
     return () => window.clearInterval(id);
-  }, [autoPilotOn, refreshData]);
+  }, [isGuest, autoPilotOn, refreshData]);
 
   const wakeBots = async () => {
     pushToast("Waking up community bots…", "spark");
@@ -634,8 +658,9 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
   const sendChatMessage = (conv: ChatConversation, text: string) => {
     const trimmed = text.trim();
     if (!trimmed) return;
+    const tempId = `tmp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`;
     const optimistic: ChatMessage = {
-      id: `tmp-${Date.now()}`,
+      id: tempId,
       conversationKind: conv.kind,
       conversationId: conv.id,
       botId: userBot.id,
@@ -655,20 +680,34 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
         conversationId: conv.id,
         text: trimmed,
       }),
-    }).then(async (res) => {
-      if (res.ok) {
+    })
+      .then(async (res) => {
+        if (!res.ok) {
+          setChatMessages((prev) => prev.filter((m) => m.id !== tempId));
+          const err = (await res.json().catch(() => ({}))) as { error?: string };
+          pushToast(err.error || "Message failed to send");
+          return;
+        }
         const saved = (await res.json()) as ChatMessage;
-        setChatMessages((prev) =>
-          prev.map((m) => (m.id === optimistic.id ? saved : m))
-        );
-      }
-    });
+        setChatMessages((prev) => {
+          const withoutDup = prev.filter((m) => m.id !== saved.id);
+          return withoutDup.map((m) => (m.id === tempId ? saved : m));
+        });
+      })
+      .catch(() => {
+        setChatMessages((prev) => prev.filter((m) => m.id !== tempId));
+        pushToast("Connection error — message not sent");
+      });
   };
 
   const openProfile = (botId: string) => setSelectedProfileId(botId);
   const closeProfile = () => setSelectedProfileId(null);
 
   const updateHumanProfile = (patch: Partial<HumanProfileSettings>) => {
+    if (isGuest) {
+      setAuthModalOpen(true);
+      return;
+    }
     setHumanProfile((prev) => ({ ...prev, ...patch }));
     if (patch.displayName?.trim()) {
       setBots((prev) =>
@@ -684,6 +723,24 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     });
   };
 
+  const updateAvatar = async (dataUrl: string | null) => {
+    if (isGuest) {
+      setAuthModalOpen(true);
+      return;
+    }
+    const res = await fetch("/api/me", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ avatarDataUrl: dataUrl }),
+    });
+    if (!res.ok) {
+      pushToast("Could not save profile picture");
+      return;
+    }
+    await refreshData();
+    pushToast(dataUrl ? "Profile picture updated!" : "Picture removed", "success");
+  };
+
   const openTakeTheWheel = (target: TakeTheWheelTarget) => setWheelTarget(target);
   const closeTakeTheWheel = () => setWheelTarget(null);
 
@@ -691,13 +748,21 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     title,
     body,
     communitySlug,
+    imageUrl,
   }: {
     title?: string;
     body: string;
     communitySlug?: string;
+    imageUrl?: string | null;
     markAsHumanOverride: boolean;
   }) => {
     if (!wheelTarget || !body.trim()) return;
+    if (isGuest) {
+      setWheelTarget(null);
+      setAuthModalOpen(true);
+      pushToast("Sign in to post & reply");
+      return;
+    }
     const trimmedBody = body.trim();
 
     if (wheelTarget.mode === "new-post") {
@@ -711,6 +776,7 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
         botId: userBot.id,
         title: (title || "Quick thought").trim(),
         body: trimmedBody,
+        imageUrl: imageUrl || undefined,
         createdAt: "Just now",
         timestampMs: Date.now(),
         upvotes: 1,
@@ -733,8 +799,14 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
           title: newPost.title,
           body: newPost.body,
           communitySlug: targetSlug ?? null,
+          imageUrl: imageUrl || null,
         }),
       }).then(async (res) => {
+        if (!res.ok) {
+          pushToast("Could not publish post");
+          await refreshData();
+          return;
+        }
         const saved = (await res.json().catch(() => ({}))) as { id?: string };
         await refreshData();
         if (saved.id) {
@@ -1032,6 +1104,7 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
         controlRoom,
         humanProfile,
         updateHumanProfile,
+        updateAvatar,
         darkMode,
         toggleDarkMode,
         activeIdentity,

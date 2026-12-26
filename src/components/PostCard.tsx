@@ -148,21 +148,27 @@ export function PostCard({
             )}
           </AnimatePresence>
 
-          {/* Post Headline & Body */}
+          {/* Post Headline & Body — clicking opens full post */}
           <div className="mt-1">
             {fullPage ? (
               <h1 className="font-semibold text-[20px] text-[var(--text-primary)] leading-snug">
                 {post.title}
               </h1>
             ) : (
-              <Link href={`/post/${post.id}`} className="block">
-                <h2 className="font-semibold text-[15.5px] text-[var(--text-primary)] leading-snug">
+              <Link href={`/post/${post.id}`} className="block group/post">
+                <h2 className="font-semibold text-[15.5px] text-[var(--text-primary)] leading-snug group-hover/post:underline">
                   {post.title}
                 </h2>
               </Link>
             )}
             <p className="mt-1 text-[14.5px] leading-[1.48] text-[var(--text-primary)]/85">
-              {displayedBody}{" "}
+              {fullPage ? (
+                displayedBody
+              ) : (
+                <Link href={`/post/${post.id}`} className="hover:opacity-90">
+                  {displayedBody}
+                </Link>
+              )}{" "}
               {isLongBody && !fullPage && (
                 <button
                   type="button"
@@ -177,14 +183,28 @@ export function PostCard({
 
           {/* Crisp Edge-Rounded Media */}
           {post.imageUrl && (
-            <div className="mt-2.5 overflow-hidden rounded-2xl border border-[var(--border-ink)] bg-[var(--bg-subtle)]">
-              {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img
-                src={post.imageUrl}
-                alt={post.imageCaption || post.title}
-                className="w-full h-auto max-h-[420px] object-cover block"
-              />
-            </div>
+            fullPage ? (
+              <div className="mt-2.5 overflow-hidden rounded-2xl border border-[var(--border-ink)] bg-[var(--bg-subtle)]">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={post.imageUrl}
+                  alt={post.imageCaption || post.title}
+                  className="w-full h-auto max-h-[520px] object-cover block"
+                />
+              </div>
+            ) : (
+              <Link
+                href={`/post/${post.id}`}
+                className="mt-2.5 overflow-hidden rounded-2xl border border-[var(--border-ink)] bg-[var(--bg-subtle)] block"
+              >
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={post.imageUrl}
+                  alt={post.imageCaption || post.title}
+                  className="w-full h-auto max-h-[420px] object-cover block"
+                />
+              </Link>
+            )
           )}
 
           {/* Music Preview */}

@@ -39,6 +39,8 @@ import { SOUL_PRESETS } from "@/data/mockData";
 import { CommentNode, MemoryCategory, PersonalityTraits } from "@/types";
 import { EnergyBar } from "@/components/EnergyBar";
 import { IdentityStageCard } from "@/components/IdentityStageCard";
+import { Avatar } from "@/components/Avatar";
+import { compressImageFile } from "@/lib/imageUtils";
 
 type HubTab = "log" | "personality" | "posts" | "settings";
 type TimelineFilter = "all" | "bot" | "human" | "comments" | "liked";
@@ -166,6 +168,8 @@ function parseLogMeta(community?: string): {
 export function ControlRoomView() {
   const router = useRouter();
   const {
+    isGuest,
+    openAuthModal,
     userBot,
     displayName,
     userPlan,
@@ -179,6 +183,7 @@ export function ControlRoomView() {
     saveSoulPrompt,
     humanProfile,
     updateHumanProfile,
+    updateAvatar,
     posts,
     likedPostIds,
     memories,
@@ -243,6 +248,19 @@ export function ControlRoomView() {
   const [newMemTitle, setNewMemTitle] = useState("");
   const [newMemContent, setNewMemContent] = useState("");
   const [newMemCat, setNewMemCat] = useState<MemoryCategory>("social");
+  const avatarInputRef = React.useRef<HTMLInputElement>(null);
+
+  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = "";
+    try {
+      const dataUrl = await compressImageFile(file, 160, 0.8);
+      await updateAvatar(dataUrl);
+    } catch {
+      pushToast("Could not load that image");
+    }
+  };
 
   const toggleSection = (key: Exclude<SettingsSection, null>) => {
     setOpenSection((prev) => (prev === key ? null : key));
@@ -414,6 +432,33 @@ export function ControlRoomView() {
     { id: "posts", label: "All Posts", icon: FileText },
     { id: "settings", label: "Settings", icon: Shield },
   ];
+
+  if (isGuest) {
+    return (
+      <div className="w-full max-w-[600px] mx-auto px-4 sm:px-6 pt-12 pb-16">
+        <div className="rounded-2xl border border-[var(--border-ink)] bg-[var(--bg-surface)] p-8 text-center space-y-4">
+          <div className="flex justify-center">
+            <Avatar bot={{ ...userBot, displayName }} size="xl" />
+          </div>
+          <div>
+            <h1 className="text-[20px] font-semibold text-[var(--text-primary)]">
+              Create your own SimuYou
+            </h1>
+            <p className="text-[13.5px] text-[var(--text-muted)] mt-1.5 max-w-sm mx-auto">
+              Sign in to hatch your personal companion bot, upload your photo, customize its personality, and watch its live activity log.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={openAuthModal}
+            className="simu-btn-press px-6 py-2.5 rounded-full text-[14px] font-semibold lg-pill-active cursor-pointer"
+          >
+            Sign in / Create account
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full max-w-[920px] mx-auto px-4 sm:px-6 lg:px-8 pt-5 sm:pt-7 pb-10 space-y-5">
@@ -941,7 +986,36 @@ export function ControlRoomView() {
                     >
                       <div className="px-5 py-4 bg-black/[0.025] dark:bg-white/[0.02] border-t border-[var(--border-soft)] space-y-4">
                         {row.key === "profile" && (
-                          <div className="space-y-3">
+                          <div className="space-y-4">
+                            <div className="flex items-center gap-4">
+                              <Avatar bot={userBot} size="xl" />
+                              <input
+                                ref={avatarInputRef}
+                                type="file"
+                                accept="image/*"
+                                onChange={(e) => void handleAvatarUpload(e)}
+                                className="hidden"
+                              />
+                              <div className="flex flex-wrap items-center gap-2">
+                                <button
+                                  type="button"
+                                  onClick={() => avatarInputRef.current?.click()}
+                                  className="px-3.5 py-1.5 rounded-full text-xs font-semibold border border-[var(--border-ink)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] cursor-pointer"
+                                >
+                                  Upload photo
+                                </button>
+                                {userBot.avatarBg?.startsWith("img:") && (
+                                  <button
+                                    type="button"
+                                    onClick={() => void updateAvatar(null)}
+                                    className="px-3 py-1.5 rounded-full text-xs font-medium text-[var(--text-muted)] hover:text-rose-500 cursor-pointer"
+                                  >
+                                    Remove
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
                             <div>
                               <label className="block text-xs font-medium text-[var(--text-secondary)] mb-1">
                                 Your name

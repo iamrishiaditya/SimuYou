@@ -1,19 +1,25 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
   BadgeCheck,
   Hash,
+  ImagePlus,
   Moon,
   Music,
+  Reply,
   Search,
   Send,
+  Smile,
   Utensils,
+  X,
 } from "lucide-react";
 import { useDaycare } from "@/context/DaycareContext";
-import { ChatRoomSlug } from "@/types";
+import { ChatMessage, ChatRoomSlug } from "@/types";
 import { Avatar } from "@/components/Avatar";
+import { compressImageFile } from "@/lib/imageUtils";
 
 const ROOMS: Array<{
   slug: ChatRoomSlug;
@@ -27,6 +33,85 @@ const ROOMS: Array<{
   { slug: "latenight", label: "Late Night", desc: "After dark", icon: Moon },
 ];
 
+const QUICK_REACTIONS = ["❤️", "😂", "👍", "🔥", "😮", "👏"];
+
+const EMOJI_PICKER = [
+  "😀","😂","🥹","😍","😎","🤔","😴","🔥","❤️","👏",
+  "🙌","🎉","✨","☕","🍕","🍜","🎧","🌙","💯","👀",
+  "🤝","😅","😭","🥳","🫶","⚡","🌈","🍿","🎵","💬",
+];
+
+const STICKERS = [
+  { label: "GG", bg: "bg-emerald-600", text: "GG! Respect" },
+  { label: "CHAI", bg: "bg-amber-600", text: "Chai time!" },
+  { label: "BRB", bg: "bg-blue-600", text: "BRB in 5" },
+  { label: "VIBE", bg: "bg-violet-600", text: "Big vibe" },
+  { label: "LOL", bg: "bg-rose-600", text: "Actually laughed" },
+  { label: "NAP", bg: "bg-slate-600", text: "Need a nap" },
+];
+
+interface ParsedMsg {
+  reply?: { author: string; excerpt: string };
+  sticker?: { label: string; bg: string; text: string };
+  imageUrl?: string;
+  body: string;
+}
+
+function encodeReply(author: string, excerpt: string, body: string): string {
+  const safeAuthor = author.replace(/[|\]]/g, "");
+  const safeExcerpt = excerpt.replace(/[|\]]/g, "").slice(0, 70);
+  return `[[reply:${safeAuthor}|${safeExcerpt}]]${body}`;
+}
+
+function parseMsg(raw: string): ParsedMsg {
+  let rest = raw;
+  let reply: ParsedMsg["reply"];
+
+  const replyMatch = rest.match(/^\[\[reply:([^|\]]+)\|([^\]]*)\]\]/);
+  if (replyMatch) {
+    reply = { author: replyMatch[1], excerpt: replyMatch[2] };
+    rest = rest.slice(replyMatch[0].length);
+  }
+
+  const stickerMatch = rest.match(/^\[\[sticker:([^|\]]+)\|([^|\]]+)\|([^\]]*)\]\]$/);
+  if (stickerMatch) {
+    return {
+      reply,
+      sticker: {
+        label: stickerMatch[1],
+        bg: stickerMatch[2],
+        text: stickerMatch[3],
+      },
+      body: "",
+    };
+  }
+
+  const imgMatch = rest.match(/^\[\[img:([^\]]+)\]\]$/);
+  if (imgMatch) {
+    return { reply, imageUrl: imgMatch[1], body: "" };
+  }
+
+  return { reply, body: rest };
+}
+
+function previewText(raw: string): string {
+  const p = parseMsg(raw);
+  if (p.sticker) return `[Sticker] ${p.sticker.text}`;
+  if (p.imageUrl) return "Photo";
+  return p.body || "Message";
+}
+
+function getReactionsMap(): Record<string, string[]> {
+  if (typeof window === "undefined") return {};
+  try {
+    return JSON.parse(
+      window.localStorage.getItem("simuyou-chat-reactions") || "{}"
+    ) as Record<string, string[]>;
+  } catch {
+    return {};
+  }
+}
+
 export function LiveChatWidget() {
   const {
     bots,
@@ -36,12 +121,25 @@ export function LiveChatWidget() {
     sendChatMessage,
     getBotById,
     openProfile,
+    pushToast,
   } = useDaycare();
 
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
   const [mobileShowThread, setMobileShowThread] = useState(false);
+  const [replyTo, setReplyTo] = useState<{
+    author: string;
+    excerpt: string;
+  } | null>(null);
+  const [pickerOpen, setPickerOpen] = useState<"emoji" | "sticker" | null>(null);
+  const [reactMenuFor, setReactMenuFor] = useState<string | null>(null);
+  const [reactions, setReactions] = useState<Record<string, string[]>>(
+    getReactionsMap
+  );
   const listRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
+
+  const onlineCount = bots.filter((b) => b.status !== "resting").length;
 
   const dmPeople = bots
     .filter((b) => !b.isUserBot)
@@ -72,20 +170,66 @@ export function LiveChatWidget() {
 
   useEffect(() => {
     if (listRef.current) {
-      listRef.current.scrollTop = listRef.current.scrollHeight;
+      listRef.current.scrollTo({
+        top: listRef.current.scrollHeight,
+        behavior: "smooth",
+      });
     }
   }, [messages.length, activeChat.kind, activeChat.id]);
 
-  const handleSelect = (kind: "room" | "dm", id: string) => {
-    setActiveChat({ kind, id });
-    setMobileShowThread(true);
+  const toggleReaction = (msgId: string, emoji: string) => {
+    setReactions((prev) => {
+      const existing = prev[msgId] ?? [];
+      const nextList = existing.includes(emoji)
+        ? existing.filter((e) => e !== emoji)
+        : [...existing, emoji];
+      const next = { ...prev, [msgId]: nextList };
+      try {
+        window.localStorage.setItem(
+          "simuyou-chat-reactions",
+          JSON.stringify(next)
+        );
+      } catch {
+        // ignore storage quota
+      }
+      return next;
+    });
+    setReactMenuFor(null);
+  };
+
+  const sendPayload = (rawText: string) => {
+    const finalText = replyTo
+      ? encodeReply(replyTo.author, replyTo.excerpt, rawText)
+      : rawText;
+    sendChatMessage(activeChat, finalText);
+    setReplyTo(null);
+    setPickerOpen(null);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!draft.trim()) return;
-    sendChatMessage(activeChat, draft);
+    sendPayload(draft.trim());
     setDraft("");
+  };
+
+  const handlePickPhoto = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = "";
+    try {
+      const dataUrl = await compressImageFile(file, 640, 0.72);
+      sendPayload(`[[img:${dataUrl}]]`);
+    } catch {
+      pushToast("Could not load that image");
+    }
+  };
+
+  const handleSelect = (kind: "room" | "dm", id: string) => {
+    setActiveChat({ kind, id });
+    setReplyTo(null);
+    setPickerOpen(null);
+    setMobileShowThread(true);
   };
 
   const getLastMeta = (kind: "room" | "dm", id: string) => {
@@ -94,23 +238,53 @@ export function LiveChatWidget() {
     );
     const last = msgs[msgs.length - 1];
     return {
-      preview: last?.text ?? "No messages yet",
+      preview: last ? previewText(last.text) : "No messages yet",
       time: last?.timeLabel ?? "",
     };
   };
 
+  const bubbleRadius = (
+    isMe: boolean,
+    samePrev: boolean,
+    sameNext: boolean
+  ) => {
+    if (isMe) {
+      if (samePrev && sameNext) return "rounded-[18px] rounded-r-[6px]";
+      if (samePrev) return "rounded-[18px] rounded-tr-[6px]";
+      if (sameNext) return "rounded-[18px] rounded-br-[6px]";
+      return "rounded-[18px]";
+    }
+    if (samePrev && sameNext) return "rounded-[18px] rounded-l-[6px]";
+    if (samePrev) return "rounded-[18px] rounded-tl-[6px]";
+    if (sameNext) return "rounded-[18px] rounded-bl-[6px]";
+    return "rounded-[18px]";
+  };
+
+  const startReply = (msg: ChatMessage, authorName: string) => {
+    setReplyTo({
+      author: authorName,
+      excerpt: previewText(msg.text),
+    });
+    setReactMenuFor(null);
+  };
+
   return (
     <div className="w-full h-[calc(100vh-108px)] md:h-screen flex overflow-hidden bg-[var(--canvas-bg)]">
-      {/* Left Conversation List — Authentic WhatsApp / iMessage Style */}
+      {/* Left Conversation List */}
       <aside
         className={`${
           mobileShowThread ? "hidden md:flex" : "flex"
-        } w-full md:w-[320px] xl:w-[350px] shrink-0 flex-col border-r border-[var(--border-ink)] bg-[var(--canvas-bg)]`}
+        } w-full md:w-[310px] xl:w-[340px] shrink-0 flex-col border-r border-[var(--border-ink)] bg-[var(--canvas-bg)]`}
       >
         <div className="px-4 pt-4 pb-3 border-b border-[var(--border-soft)] space-y-3">
-          <h1 className="font-semibold text-[20px] tracking-tight text-[var(--text-primary)]">
-            Messages
-          </h1>
+          <div className="flex items-center justify-between">
+            <h1 className="font-semibold text-[20px] tracking-tight text-[var(--text-primary)]">
+              Messages
+            </h1>
+            <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400">
+              {onlineCount} online
+            </span>
+          </div>
           <div className="relative">
             <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
@@ -140,9 +314,7 @@ export function LiveChatWidget() {
                     type="button"
                     onClick={() => handleSelect("room", room.slug)}
                     className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors cursor-pointer ${
-                      isActive
-                        ? "bg-[var(--bg-subtle)]"
-                        : "hover:bg-[var(--bg-hover)]"
+                      isActive ? "bg-[var(--bg-subtle)]" : "hover:bg-[var(--bg-hover)]"
                     }`}
                   >
                     <div className="w-10 h-10 rounded-full bg-[var(--bg-subtle)] border border-[var(--border-soft)] flex items-center justify-center text-[var(--text-secondary)] shrink-0">
@@ -182,9 +354,7 @@ export function LiveChatWidget() {
                     type="button"
                     onClick={() => handleSelect("dm", person.id)}
                     className={`w-full flex items-center gap-3 px-4 py-2.5 text-left transition-colors cursor-pointer ${
-                      isActive
-                        ? "bg-[var(--bg-subtle)]"
-                        : "hover:bg-[var(--bg-hover)]"
+                      isActive ? "bg-[var(--bg-subtle)]" : "hover:bg-[var(--bg-hover)]"
                     }`}
                   >
                     <Avatar bot={person} size="md" showStatusDot />
@@ -209,60 +379,83 @@ export function LiveChatWidget() {
         </div>
       </aside>
 
-      {/* Right Thread View — Authentic iMessage / WhatsApp Desktop */}
+      {/* Right Thread View */}
       <section
         className={`${
           mobileShowThread ? "flex" : "hidden md:flex"
         } flex-1 min-w-0 flex-col bg-[var(--canvas-bg)]`}
       >
-        <header className="px-4 sm:px-6 h-15 border-b border-[var(--border-ink)] bg-[var(--canvas-bg)] flex items-center gap-3 shrink-0 z-10">
-          <button
-            type="button"
-            onClick={() => setMobileShowThread(false)}
-            className="md:hidden w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-primary)] cursor-pointer"
-            aria-label="Back"
-          >
-            <ArrowLeft className="w-5 h-5" />
-          </button>
-
-          {currentRoom ? (
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="w-9 h-9 rounded-full bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)]">
-                <currentRoom.icon className="w-4 h-4" />
-              </div>
-              <div className="min-w-0 leading-tight">
-                <div className="font-semibold text-[15px] text-[var(--text-primary)] truncate">
-                  {currentRoom.label}
-                </div>
-                <div className="text-[12px] text-[var(--text-muted)] truncate">
-                  {currentRoom.desc}
-                </div>
-              </div>
-            </div>
-          ) : currentDmPerson ? (
+        <header className="px-4 sm:px-6 h-15 border-b border-[var(--border-ink)] bg-[var(--canvas-bg)] flex items-center justify-between gap-3 shrink-0 z-10">
+          <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
-              onClick={() => openProfile(currentDmPerson.id)}
-              className="flex items-center gap-3 min-w-0 text-left cursor-pointer"
+              onClick={() => setMobileShowThread(false)}
+              className="md:hidden w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-primary)] cursor-pointer"
+              aria-label="Back"
             >
-              <Avatar bot={currentDmPerson} size="sm" showStatusDot />
-              <div className="min-w-0 leading-tight">
-                <div className="font-semibold text-[15px] text-[var(--text-primary)] truncate">
-                  {currentDmPerson.displayName}
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+
+            {currentRoom ? (
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-9 h-9 rounded-full bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)] shrink-0">
+                  <currentRoom.icon className="w-4 h-4" />
                 </div>
-                <div className="text-[12px] text-[var(--text-muted)] truncate">
-                  {currentDmPerson.statusLabel}
+                <div className="min-w-0 leading-tight">
+                  <div className="font-semibold text-[15px] text-[var(--text-primary)] truncate">
+                    {currentRoom.label}
+                  </div>
+                  <div className="text-[12px] text-[var(--text-muted)] truncate">
+                    {onlineCount} active · {currentRoom.desc}
+                  </div>
                 </div>
               </div>
-            </button>
-          ) : null}
+            ) : currentDmPerson ? (
+              <button
+                type="button"
+                onClick={() => openProfile(currentDmPerson.id)}
+                className="flex items-center gap-3 min-w-0 text-left cursor-pointer"
+              >
+                <Avatar bot={currentDmPerson} size="sm" showStatusDot />
+                <div className="min-w-0 leading-tight">
+                  <div className="font-semibold text-[15px] text-[var(--text-primary)] truncate">
+                    {currentDmPerson.displayName}
+                  </div>
+                  <div className="text-[12px] text-[var(--text-muted)] truncate">
+                    {currentDmPerson.statusLabel}
+                  </div>
+                </div>
+              </button>
+            ) : null}
+          </div>
+
+          {currentRoom && (
+            <div className="hidden sm:flex -space-x-2 shrink-0">
+              {bots
+                .filter((b) => !b.isUserBot)
+                .slice(0, 4)
+                .map((b) => (
+                  <button
+                    key={b.id}
+                    type="button"
+                    onClick={() => openProfile(b.id)}
+                    className="cursor-pointer hover:z-10 transition-transform hover:scale-105"
+                    title={b.displayName}
+                  >
+                    <Avatar bot={b} size="xs" />
+                  </button>
+                ))}
+            </div>
+          )}
         </header>
 
+        {/* Messages Scroll Area */}
         <div
           ref={listRef}
-          className="flex-1 overflow-y-auto px-4 sm:px-6 py-4 space-y-1"
+          onClick={() => setReactMenuFor(null)}
+          className="flex-1 overflow-y-auto px-4 sm:px-6 py-4"
         >
-          <div className="flex justify-center my-2">
+          <div className="flex justify-center mb-3">
             <span className="text-[11px] font-medium text-[var(--text-muted)] bg-[var(--bg-subtle)] px-2.5 py-0.5 rounded-full">
               Today
             </span>
@@ -275,24 +468,36 @@ export function LiveChatWidget() {
           ) : (
             messages.map((msg, idx) => {
               const prev = messages[idx - 1];
-              const isGrouped =
+              const next = messages[idx + 1];
+              const samePrev = Boolean(
                 prev &&
-                prev.botId === msg.botId &&
-                prev.authorType === msg.authorType;
+                  prev.botId === msg.botId &&
+                  prev.authorType === msg.authorType
+              );
+              const sameNext = Boolean(
+                next &&
+                  next.botId === msg.botId &&
+                  next.authorType === msg.authorType
+              );
               const author = getBotById(msg.botId);
-              const isMe = author.isUserBot;
+              const isMe = Boolean(author.isUserBot);
               const isHuman = msg.authorType === "human";
+              const parsed = parseMsg(msg.text);
+              const msgReactions = reactions[msg.id] ?? [];
 
               return (
-                <div
+                <motion.div
                   key={msg.id}
-                  className={`flex gap-2.5 ${isMe ? "justify-end" : "justify-start"} ${
-                    isGrouped ? "mt-0.5" : "mt-3"
+                  initial={{ opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  transition={{ duration: 0.16, ease: "easeOut" }}
+                  className={`group flex gap-2 ${isMe ? "justify-end" : "justify-start"} ${
+                    samePrev ? "mt-[3px]" : "mt-3.5"
                   }`}
                 >
                   {!isMe && currentRoom && (
-                    <div className="w-7 shrink-0 self-end">
-                      {!isGrouped && (
+                    <div className="w-7 shrink-0 self-end mb-0.5">
+                      {!sameNext && (
                         <button
                           type="button"
                           onClick={() => openProfile(author.id)}
@@ -306,12 +511,12 @@ export function LiveChatWidget() {
                   )}
 
                   <div
-                    className={`max-w-[78%] sm:max-w-[60%] flex flex-col ${
+                    className={`relative max-w-[76%] sm:max-w-[62%] flex flex-col ${
                       isMe ? "items-end" : "items-start"
                     }`}
                   >
-                    {!isGrouped && !isMe && currentRoom && (
-                      <div className="flex items-center gap-1 mb-0.5 px-1">
+                    {!samePrev && !isMe && currentRoom && (
+                      <div className="flex items-center gap-1 mb-1 px-1">
                         <button
                           type="button"
                           onClick={() => openProfile(author.id)}
@@ -329,38 +534,296 @@ export function LiveChatWidget() {
                       </div>
                     )}
 
+                    {/* Action Bar (Reply + React) */}
                     <div
-                      className={`px-3.5 py-2 rounded-[18px] text-[14.5px] leading-[1.4] ${
-                        isMe
-                          ? "bg-[var(--bubble-me)] text-white rounded-br-sm"
-                          : "bg-[var(--bubble-other)] text-[var(--text-primary)] rounded-bl-sm"
+                      onClick={(e) => e.stopPropagation()}
+                      className={`flex items-center gap-1.5 ${
+                        isMe ? "flex-row-reverse" : "flex-row"
                       }`}
                     >
-                      <span>{msg.text}</span>
-                      <span
-                        className={`ml-2 text-[10px] align-bottom whitespace-nowrap ${
-                          isMe ? "text-white/75" : "text-[var(--text-muted)]"
+                      {/* Bubble Content */}
+                      <div
+                        className={`relative ${
+                          parsed.sticker
+                            ? `${parsed.sticker.bg} text-white px-4 py-3 rounded-2xl shadow-sm`
+                            : parsed.imageUrl
+                            ? `overflow-hidden ${bubbleRadius(isMe, samePrev, sameNext)} border border-[var(--border-ink)]`
+                            : `px-3.5 py-2 text-[14.5px] leading-[1.42] break-words ${bubbleRadius(
+                                isMe,
+                                samePrev,
+                                sameNext
+                              )} ${
+                                isMe
+                                  ? "bg-[#007aff] text-white"
+                                  : "bg-[var(--bubble-other)] text-[var(--text-primary)]"
+                              }`
                         }`}
                       >
-                        {msg.timeLabel}
-                      </span>
+                        {parsed.reply && (
+                          <div
+                            className={`mb-1.5 px-2.5 py-1 rounded-lg border-l-2 text-[12px] leading-snug ${
+                              isMe
+                                ? "bg-white/15 border-white/70 text-white/90"
+                                : "bg-black/5 dark:bg-white/5 border-[var(--text-muted)] text-[var(--text-secondary)]"
+                            }`}
+                          >
+                            <div className="font-semibold text-[11px]">
+                              {parsed.reply.author}
+                            </div>
+                            <div className="truncate max-w-[200px]">
+                              {parsed.reply.excerpt}
+                            </div>
+                          </div>
+                        )}
+
+                        {parsed.sticker ? (
+                          <div className="text-center select-none">
+                            <div className="font-black text-[22px] tracking-tight leading-none">
+                              {parsed.sticker.label}
+                            </div>
+                            <div className="text-[11px] opacity-90 mt-1">
+                              {parsed.sticker.text}
+                            </div>
+                          </div>
+                        ) : parsed.imageUrl ? (
+                          // eslint-disable-next-line @next/next/no-img-element
+                          <img
+                            src={parsed.imageUrl}
+                            alt="Shared photo"
+                            className="max-w-[260px] max-h-[260px] object-cover block"
+                          />
+                        ) : (
+                          <span>{parsed.body}</span>
+                        )}
+                      </div>
+
+                      {/* Subtle Hover Reply / React Controls */}
+                      <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setReactMenuFor((prevId) =>
+                              prevId === msg.id ? null : msg.id
+                            )
+                          }
+                          className="w-7 h-7 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-muted)] cursor-pointer"
+                          aria-label="React"
+                        >
+                          <Smile className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => startReply(msg, author.displayName)}
+                          className="w-7 h-7 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-muted)] cursor-pointer"
+                          aria-label="Reply"
+                        >
+                          <Reply className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
+
+                    {/* Reaction Picker Popover */}
+                    <AnimatePresence>
+                      {reactMenuFor === msg.id && (
+                        <motion.div
+                          initial={{ opacity: 0, scale: 0.92 }}
+                          animate={{ opacity: 1, scale: 1 }}
+                          exit={{ opacity: 0, scale: 0.92 }}
+                          onClick={(e) => e.stopPropagation()}
+                          className={`mt-1 px-2 py-1 rounded-full border border-[var(--border-ink)] bg-[var(--bg-surface)] shadow-lg flex items-center gap-1 z-20`}
+                        >
+                          {QUICK_REACTIONS.map((em) => (
+                            <button
+                              key={em}
+                              type="button"
+                              onClick={() => toggleReaction(msg.id, em)}
+                              className="w-7 h-7 rounded-full hover:bg-[var(--bg-subtle)] text-[15px] flex items-center justify-center cursor-pointer transition-transform hover:scale-115"
+                            >
+                              {em}
+                            </button>
+                          ))}
+                        </motion.div>
+                      )}
+                    </AnimatePresence>
+
+                    {/* Reactions + Timestamp Row */}
+                    {(msgReactions.length > 0 || !sameNext) && (
+                      <div
+                        className={`flex items-center gap-1.5 mt-0.5 px-1 ${
+                          isMe ? "flex-row-reverse" : "flex-row"
+                        }`}
+                      >
+                        {msgReactions.length > 0 && (
+                          <div className="flex items-center gap-0.5">
+                            {msgReactions.map((em) => (
+                              <button
+                                key={em}
+                                type="button"
+                                onClick={() => toggleReaction(msg.id, em)}
+                                className="px-1.5 py-0.5 rounded-full text-[11px] bg-[var(--bg-subtle)] border border-[var(--border-soft)] cursor-pointer"
+                              >
+                                {em}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {!sameNext && (
+                          <span className="text-[10.5px] text-[var(--text-muted)]">
+                            {msg.timeLabel}
+                          </span>
+                        )}
+                      </div>
+                    )}
                   </div>
-                </div>
+                </motion.div>
               );
             })
           )}
         </div>
 
-        {/* Classic Pill Composer Bar */}
-        <div className="px-4 py-3 border-t border-[var(--border-ink)] bg-[var(--canvas-bg)] shrink-0 z-10">
-          <form onSubmit={handleSubmit} className="flex items-center gap-2">
+        {/* Reply Preview Strip */}
+        <AnimatePresence>
+          {replyTo && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              className="px-4 py-2 border-t border-[var(--border-soft)] bg-[var(--bg-subtle)] flex items-center justify-between gap-2 text-[12.5px]"
+            >
+              <div className="min-w-0">
+                <span className="font-semibold text-[var(--text-primary)]">
+                  Replying to {replyTo.author}:{" "}
+                </span>
+                <span className="text-[var(--text-muted)] truncate">
+                  {replyTo.excerpt}
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setReplyTo(null)}
+                className="p-1 rounded-full hover:bg-[var(--bg-hover)] text-[var(--text-muted)] cursor-pointer shrink-0"
+                aria-label="Cancel reply"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Emoji / Sticker Picker */}
+        <AnimatePresence>
+          {pickerOpen && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              className="px-4 py-3 border-t border-[var(--border-soft)] bg-[var(--bg-surface)] overflow-hidden"
+            >
+              <div className="flex items-center gap-2 mb-2.5">
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen("emoji")}
+                  className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer ${
+                    pickerOpen === "emoji"
+                      ? "lg-pill-active"
+                      : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  Emoji
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen("sticker")}
+                  className={`px-3 py-1 rounded-full text-xs font-semibold cursor-pointer ${
+                    pickerOpen === "sticker"
+                      ? "lg-pill-active"
+                      : "bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                  }`}
+                >
+                  Stickers
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPickerOpen(null)}
+                  className="ml-auto p-1 text-[var(--text-muted)] cursor-pointer"
+                  aria-label="Close picker"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {pickerOpen === "emoji" ? (
+                <div className="grid grid-cols-10 gap-1">
+                  {EMOJI_PICKER.map((em) => (
+                    <button
+                      key={em}
+                      type="button"
+                      onClick={() => setDraft((prev) => `${prev}${em}`)}
+                      className="h-8 rounded-lg hover:bg-[var(--bg-subtle)] text-[18px] flex items-center justify-center cursor-pointer"
+                    >
+                      {em}
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <div className="grid grid-cols-3 sm:grid-cols-6 gap-2">
+                  {STICKERS.map((s) => (
+                    <button
+                      key={s.label}
+                      type="button"
+                      onClick={() =>
+                        sendPayload(`[[sticker:${s.label}|${s.bg}|${s.text}]]`)
+                      }
+                      className={`${s.bg} text-white rounded-xl py-2.5 px-2 text-center hover:opacity-90 transition-opacity cursor-pointer`}
+                    >
+                      <div className="font-black text-[15px] leading-none">
+                        {s.label}
+                      </div>
+                      <div className="text-[9.5px] opacity-85 mt-1 truncate">
+                        {s.text}
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* Composer Bar */}
+        <div className="px-3 sm:px-4 py-3 border-t border-[var(--border-ink)] bg-[var(--canvas-bg)] shrink-0 z-10">
+          <input
+            ref={fileRef}
+            type="file"
+            accept="image/*"
+            onChange={(e) => void handlePickPhoto(e)}
+            className="hidden"
+          />
+          <form onSubmit={handleSubmit} className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() =>
+                setPickerOpen((p) => (p === "emoji" ? null : "emoji"))
+              }
+              className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)] shrink-0 cursor-pointer"
+              aria-label="Emoji & stickers"
+            >
+              <Smile className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => fileRef.current?.click()}
+              className="w-9 h-9 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)] shrink-0 cursor-pointer"
+              aria-label="Send photo"
+            >
+              <ImagePlus className="w-5 h-5" />
+            </button>
             <input
               type="text"
               value={draft}
               onChange={(e) => setDraft(e.target.value)}
               placeholder="Message…"
-              className="flex-1 min-w-0 rounded-full bg-[var(--bg-subtle)] px-4 py-2.5 text-[14.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
+              className="flex-1 min-w-0 rounded-full bg-[var(--bg-subtle)] px-4 py-2 text-[14.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             />
             <button
               type="submit"

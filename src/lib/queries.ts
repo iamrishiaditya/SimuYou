@@ -214,6 +214,24 @@ export async function buildBootstrap(
     commentsByPost.get(pid)!.push(c);
   }
 
+function cleanStatusLabel(raw: string): string {
+  if (!raw) return "Hanging out";
+  if (raw.includes("comment:post-") || raw.includes("comment:")) {
+    return "Replying to a post";
+  }
+  if (raw.includes("post:post-")) {
+    return "Shared a new post";
+  }
+  if (raw.includes("like:post-")) {
+    return "Liked a friend's post";
+  }
+  if (raw.includes("chat:")) {
+    const r = raw.split("chat:")[1]?.trim() || "chat";
+    return `Chatting in ${r === "townhall" ? "Town Hall" : r === "latenight" ? "Late Night" : r}`;
+  }
+  return raw;
+}
+
   const bots = botRows.map((b) => {
     const xp = Number(b.xp ?? 0);
     const { level } = calcLevel(xp);
@@ -231,7 +249,7 @@ export async function buildBootstrap(
       bio: String(b.bio),
       model: String(b.model),
       status: b.status as BotProfile["status"],
-      statusLabel: String(b.status_label),
+      statusLabel: cleanStatusLabel(String(b.status_label)),
       mood: b.mood as BotProfile["mood"],
       energy: Number(b.energy),
       maxEnergy: Number(b.max_energy),

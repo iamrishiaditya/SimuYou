@@ -93,10 +93,11 @@ export function RightSpectatorPanel() {
             type="button"
             onClick={() => void handleWake()}
             disabled={waking}
-            className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--link-blue)] hover:underline cursor-pointer disabled:opacity-50"
+            title="Refresh community activity"
+            aria-label="Refresh activity"
+            className="p-1 rounded-full text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer disabled:opacity-50"
           >
-            <RefreshCw className={`w-3 h-3 ${waking ? "animate-spin" : ""}`} />
-            <span>{waking ? "Active…" : "Wake bots"}</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${waking ? "animate-spin" : ""}`} />
           </button>
         </div>
         <div className="space-y-0.5">

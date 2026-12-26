@@ -5,7 +5,13 @@ import { encryptSecret, maskSecret } from "@/lib/crypto";
 
 export async function PATCH(req: NextRequest) {
   try {
-    const { user } = await getActiveUserOrDemo();
+    const { user, isGuest } = await getActiveUserOrDemo();
+    if (isGuest) {
+      return NextResponse.json(
+        { error: "Sign in to customize your bot" },
+        { status: 401 }
+      );
+    }
     const body = (await req.json()) as {
       soulPrompt?: string;
       traits?: {

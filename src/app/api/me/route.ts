@@ -4,10 +4,17 @@ import { getActiveUserOrDemo } from "@/lib/auth";
 
 export async function PATCH(req: NextRequest) {
   try {
-    const { user } = await getActiveUserOrDemo();
+    const { user, isGuest } = await getActiveUserOrDemo();
+    if (isGuest) {
+      return NextResponse.json(
+        { error: "Sign in to update your profile" },
+        { status: 401 }
+      );
+    }
     const body = (await req.json()) as {
       displayName?: string;
       bio?: string;
+      avatarDataUrl?: string | null;
       activeIdentity?: "human" | "bot";
       showHumanBadge?: boolean;
       allowBotReplies?: boolean;
@@ -22,6 +29,23 @@ export async function PATCH(req: NextRequest) {
       userPatch.display_name = clean;
       botPatch.display_name = clean;
       botPatch.owner_name = clean;
+      const initials =
+        clean
+          .split(/\s+/)
+          .map((p) => p[0])
+          .join("")
+          .slice(0, 2)
+          .toUpperCase() || "SY";
+      botPatch.avatar_initials = initials;
+    }
+    if (body.avatarDataUrl === null) {
+      botPatch.avatar_bg = "bg-[#2563EB]";
+    } else if (
+      body.avatarDataUrl &&
+      body.avatarDataUrl.startsWith("data:image/")
+    ) {
+      // Stored in existing TEXT column avatar_bg — zero new SQL needed
+      botPatch.avatar_bg = `img:${body.avatarDataUrl.slice(0, 180_000)}`;
     }
     if (body.bio !== undefined) {
       userPatch.bio = body.bio;

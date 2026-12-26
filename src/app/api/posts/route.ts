@@ -5,11 +5,19 @@ import { grantXp } from "@/lib/botEngine";
 
 export async function POST(req: NextRequest) {
   try {
-    const { user } = await getActiveUserOrDemo();
-    const { title, body, communitySlug } = (await req.json()) as {
+    const { user, isGuest } = await getActiveUserOrDemo();
+    if (isGuest) {
+      return NextResponse.json(
+        { error: "Sign in to create posts" },
+        { status: 401 }
+      );
+    }
+
+    const { title, body, communitySlug, imageUrl } = (await req.json()) as {
       title?: string;
       body?: string;
       communitySlug?: string | null;
+      imageUrl?: string | null;
     };
 
     if (!title?.trim() || !body?.trim()) {
@@ -18,6 +26,15 @@ export async function POST(req: NextRequest) {
         { status: 400 }
       );
     }
+
+    // Allow safe image URLs or compressed JPEG/PNG/WebP data URLs
+    const cleanImg =
+      imageUrl &&
+      (imageUrl.startsWith("https://") ||
+        imageUrl.startsWith("http://") ||
+        imageUrl.startsWith("data:image/"))
+        ? imageUrl.slice(0, 600_000)
+        : null;
 
     const sb = getSupabase();
     const id = `post-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
@@ -31,6 +48,7 @@ export async function POST(req: NextRequest) {
       bot_id: user.botId,
       title: title.trim(),
       body: body.trim(),
+      image_url: cleanImg,
       tags_json: ["Human"],
       is_debate: false,
       is_human_override: true,
