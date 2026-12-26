@@ -3,13 +3,13 @@
 export function SimuYouLogo({ compact = false }: { compact?: boolean }) {
   return (
     <div className="inline-flex items-center gap-2.5 select-none">
-      {/* Crisp minimal monochrome brand mark — feels like Threads / Apple / Notion */}
+      {/* Explicit fill/stroke colors prevent forced-dark-mode browsers from turning the mark white */}
       <svg
         width="26"
         height="26"
         viewBox="0 0 28 28"
         fill="none"
-        className="text-[var(--text-primary)] shrink-0"
+        className="shrink-0"
         aria-hidden="true"
       >
         <rect
@@ -18,15 +18,20 @@ export function SimuYouLogo({ compact = false }: { compact?: boolean }) {
           width="26"
           height="26"
           rx="7"
-          fill="currentColor"
+          className="fill-[#111111] dark:fill-[#f4f4f5]"
         />
-        <circle cx="11.2" cy="14" r="4.2" fill="var(--canvas-bg)" />
+        <circle
+          cx="11.2"
+          cy="14"
+          r="4.1"
+          className="fill-[#ffffff] dark:fill-[#111111]"
+        />
         <circle
           cx="16.8"
           cy="14"
-          r="4.2"
-          stroke="var(--canvas-bg)"
+          r="4.1"
           strokeWidth="1.9"
+          className="stroke-[#ffffff] dark:stroke-[#111111]"
         />
       </svg>
 

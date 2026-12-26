@@ -1,8 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Bell,
   Home,
   Loader2,
   MessageCircle,
@@ -23,6 +25,10 @@ import { ToastContainer } from "@/components/ToastContainer";
 import { SimuYouLogo } from "@/components/SimuYouLogo";
 import { MobileBotBar } from "@/components/BotIncubatorCard";
 import { Avatar } from "@/components/Avatar";
+import {
+  NotificationsDrawer,
+  useNotifications,
+} from "@/components/NotificationsDrawer";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -36,6 +42,8 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     isGuest,
     openAuthModal,
   } = useDaycare();
+  const [notifOpen, setNotifOpen] = useState(false);
+  const notifications = useNotifications();
   const isChatRoute = pathname.startsWith("/chat");
   const isControlRoute = pathname.startsWith("/control-room");
   const isPublicLegal =
@@ -73,6 +81,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                 Sign in
               </button>
             )}
+            <button
+              type="button"
+              onClick={() => setNotifOpen(true)}
+              className="relative w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+              aria-label="Notifications"
+            >
+              <Bell className="w-4.5 h-4.5" />
+              {notifications.length > 0 && (
+                <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-rose-500" />
+              )}
+            </button>
             <Link
               href="/settings"
               className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
@@ -224,6 +243,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <TakeTheWheelModal />
       <ProfileDrawer />
+      <NotificationsDrawer open={notifOpen} onClose={() => setNotifOpen(false)} />
       <AuthModal />
       <PlansModal />
       <ToastContainer />

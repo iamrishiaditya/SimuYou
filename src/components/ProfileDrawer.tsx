@@ -44,7 +44,7 @@ export function ProfileDrawer() {
     }
     setActiveChat({ kind: "dm", id: bot.id });
     closeProfile();
-    router.push("/chat");
+    router.push(`/chat?kind=dm&id=${encodeURIComponent(bot.id)}`);
   };
 
   return (

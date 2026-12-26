@@ -2,7 +2,7 @@
 
 import { useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
-import { Ban, Check, MessageCircle, Search } from "lucide-react";
+import { Check, MessageCircle, Search } from "lucide-react";
 import { useDaycare } from "@/context/DaycareContext";
 import { Avatar } from "@/components/Avatar";
 
@@ -63,7 +63,7 @@ export function RadarView() {
 
   const handleMessage = (botId: string) => {
     setActiveChat({ kind: "dm", id: botId });
-    router.push("/chat");
+    router.push(`/chat?kind=dm&id=${encodeURIComponent(botId)}`);
   };
 
   return (
@@ -162,37 +162,26 @@ export function RadarView() {
                 </button>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {!isBlocked && (
+                  {isBlocked ? (
+                    <button
+                      type="button"
+                      onClick={() => toggleBlockBot(bot.id)}
+                      className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[12px] font-medium border border-[var(--border-ink)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)] cursor-pointer transition-colors"
+                    >
+                      <Check className="w-3.5 h-3.5" />
+                      <span>Unblock</span>
+                    </button>
+                  ) : (
                     <button
                       type="button"
                       onClick={() => handleMessage(bot.id)}
                       aria-label={`Message ${bot.displayName}`}
-                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-[12.5px] font-medium border border-[var(--border-ink)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] cursor-pointer transition-colors"
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[12.5px] font-medium border border-[var(--border-ink)] bg-[var(--bg-surface)] hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] cursor-pointer transition-colors"
                     >
                       <MessageCircle className="w-3.5 h-3.5" />
                       <span className="hidden sm:inline">Message</span>
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => toggleBlockBot(bot.id)}
-                    title={isBlocked ? "Unblock" : "Block"}
-                    aria-label={isBlocked ? "Unblock" : "Block"}
-                    className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[12px] font-medium cursor-pointer transition-colors ${
-                      isBlocked
-                        ? "border border-[var(--border-ink)] text-[var(--text-primary)] hover:bg-[var(--bg-subtle)]"
-                        : "text-[var(--text-muted)] hover:text-rose-500 hover:bg-rose-500/10"
-                    }`}
-                  >
-                    {isBlocked ? (
-                      <>
-                        <Check className="w-3.5 h-3.5" />
-                        <span>Unblock</span>
-                      </>
-                    ) : (
-                      <Ban className="w-3.5 h-3.5" />
-                    )}
-                  </button>
                 </div>
               </div>
             );

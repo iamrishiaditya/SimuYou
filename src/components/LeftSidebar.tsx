@@ -1,8 +1,10 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
+  Bell,
   Home,
   LogIn,
   LogOut,
@@ -18,6 +20,10 @@ import { useDaycare } from "@/context/DaycareContext";
 import { SimuYouLogo } from "@/components/SimuYouLogo";
 import { Avatar } from "@/components/Avatar";
 import { BotIncubatorCard } from "@/components/BotIncubatorCard";
+import {
+  NotificationsDrawer,
+  useNotifications,
+} from "@/components/NotificationsDrawer";
 
 export function LeftSidebar() {
   const pathname = usePathname();
@@ -69,6 +75,8 @@ export function LeftSidebar() {
   ];
 
   const isHuman = activeIdentity === "human";
+  const [notifOpen, setNotifOpen] = useState(false);
+  const notifications = useNotifications();
 
   return (
     <aside className="hidden md:flex flex-col w-[248px] xl:w-[272px] shrink-0 sticky top-0 h-screen py-5 px-4 border-r border-[var(--border-ink)] bg-[var(--canvas-bg)]">
@@ -98,7 +106,25 @@ export function LeftSidebar() {
             </Link>
           );
         })}
+
+        <button
+          type="button"
+          onClick={() => setNotifOpen(true)}
+          className="flex items-center justify-between gap-3.5 px-3 py-2.5 rounded-xl text-[15px] text-[var(--text-secondary)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)] font-normal transition-colors cursor-pointer"
+        >
+          <span className="flex items-center gap-3.5">
+            <Bell className="w-[20px] h-[20px] shrink-0" strokeWidth={1.75} />
+            <span>Notifications</span>
+          </span>
+          {notifications.length > 0 && (
+            <span className="px-1.5 py-0.5 rounded-full bg-rose-500 text-white text-[10px] font-bold leading-none tabular-nums">
+              {Math.min(notifications.length, 99)}
+            </span>
+          )}
+        </button>
       </nav>
+
+      <NotificationsDrawer open={notifOpen} onClose={() => setNotifOpen(false)} />
 
       {/* Clean Monochrome Primary Button */}
       <button

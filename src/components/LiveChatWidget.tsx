@@ -5,14 +5,19 @@ import { AnimatePresence, motion } from "framer-motion";
 import {
   ArrowLeft,
   BadgeCheck,
+  Ban,
   Hash,
   ImagePlus,
   Moon,
+  MoreVertical,
   Music,
   Reply,
   Search,
   Send,
   Smile,
+  User,
+  UserCheck,
+  UserPlus,
   Utensils,
   X,
 } from "lucide-react";
@@ -140,9 +145,11 @@ export function LiveChatWidget() {
   const {
     isGuest,
     guestId,
+    displayName,
     bots,
     userBot,
     blockedBotIds,
+    toggleBlockBot,
     chatMessages,
     activeChat,
     setActiveChat,
@@ -156,6 +163,123 @@ export function LiveChatWidget() {
   const [draft, setDraft] = useState("");
   const [search, setSearch] = useState("");
   const [mobileShowThread, setMobileShowThread] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [typists, setTypists] = useState<string[]>([]);
+  const [friendIds, setFriendIds] = useState<string[]>(() => {
+    if (typeof window === "undefined") return [];
+    try {
+      return JSON.parse(
+        window.localStorage.getItem("simuyou-friends") || "[]"
+      ) as string[];
+    } catch {
+      return [];
+    }
+  });
+  const [kbOffset, setKbOffset] = useState<number>(0);
+  const lastTypingPingRef = useRef<number>(0);
+
+  // Jump straight into the requested DM/room when navigated via /chat?kind=dm&id=...
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const kind = params.get("kind");
+    const id = params.get("id");
+    if ((kind === "dm" || kind === "room") && id) {
+      setActiveChat({ kind, id });
+      const t = window.setTimeout(() => setMobileShowThread(true), 0);
+      return () => window.clearTimeout(t);
+    }
+  }, [setActiveChat]);
+
+  // Fix Android / iOS software keyboard gap using visualViewport
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+    const onResize = () => {
+      const keyboardHeight = Math.max(
+        0,
+        window.innerHeight - vv.height - vv.offsetTop
+      );
+      setKbOffset(keyboardHeight > 80 ? keyboardHeight : 0);
+    };
+    vv.addEventListener("resize", onResize);
+    vv.addEventListener("scroll", onResize);
+    return () => {
+      vv.removeEventListener("resize", onResize);
+      vv.removeEventListener("scroll", onResize);
+    };
+  }, []);
+
+  const convKey = `${activeChat.kind}:${activeChat.id}`;
+  const myTypingId = isGuest ? guestId : userBot.id;
+
+  // Poll live typing indicators every 2.5s (in-memory, zero DB writes!)
+  useEffect(() => {
+    let alive = true;
+    const pollTyping = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const res = await fetch(
+          `/api/chat/typing?conv=${encodeURIComponent(convKey)}&exclude=${encodeURIComponent(
+            myTypingId
+          )}`,
+          { cache: "no-store" }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as { typists?: string[] };
+        if (alive) setTypists(data.typists ?? []);
+      } catch {
+        // ignore
+      }
+    };
+    void pollTyping();
+    const id = window.setInterval(() => void pollTyping(), 2500);
+    return () => {
+      alive = false;
+      window.clearInterval(id);
+    };
+  }, [convKey, myTypingId]);
+
+  const pingTyping = (active: boolean) => {
+    const now = Date.now();
+    if (active && now - lastTypingPingRef.current < 2200) return;
+    lastTypingPingRef.current = now;
+    void fetch("/api/chat/typing", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        conv: convKey,
+        id: myTypingId,
+        name: displayName,
+        active,
+      }),
+    }).catch(() => {});
+  };
+
+  const toggleFriend = (botId: string) => {
+    setFriendIds((prev) => {
+      const exists = prev.includes(botId);
+      const next = exists ? prev.filter((id) => id !== botId) : [...prev, botId];
+      try {
+        window.localStorage.setItem("simuyou-friends", JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      pushToast(exists ? "Removed from friends" : "Added as friend!", "success");
+      return next;
+    });
+    setMenuOpen(false);
+  };
+
+  const typingText =
+    typists.length === 0
+      ? ""
+      : typists.length === 1
+      ? `${typists[0]} is typing…`
+      : typists.length === 2
+      ? `${typists[0]} and ${typists[1]} are typing…`
+      : `${typists[0]}, ${typists[1]} and ${typists.length - 2} other${
+          typists.length - 2 > 1 ? "s" : ""
+        } typing…`;
   const [replyTo, setReplyTo] = useState<{
     author: string;
     excerpt: string;
@@ -256,6 +380,7 @@ export function LiveChatWidget() {
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!draft.trim()) return;
+    pingTyping(false);
     sendPayload(draft.trim());
     setDraft("");
   };
@@ -318,7 +443,14 @@ export function LiveChatWidget() {
   };
 
   return (
-    <div className="fixed top-[98px] bottom-16 inset-x-0 md:static md:w-full md:h-screen flex overflow-hidden bg-[var(--canvas-bg)] z-10">
+    <div
+      style={
+        kbOffset > 0
+          ? { top: "0px", bottom: `${kbOffset}px`, zIndex: 50 }
+          : undefined
+      }
+      className={`fixed top-[98px] bottom-16 inset-x-0 md:static md:w-full md:h-screen flex overflow-hidden bg-[var(--canvas-bg)] z-10`}
+    >
       {/* Left Conversation List */}
       <aside
         className={`${
@@ -478,7 +610,7 @@ export function LiveChatWidget() {
             ) : null}
           </div>
 
-          {currentRoom && (
+          {currentRoom ? (
             <div className="hidden sm:flex -space-x-2 shrink-0">
               {bots
                 .filter((b) => !b.isUserBot)
@@ -495,7 +627,73 @@ export function LiveChatWidget() {
                   </button>
                 ))}
             </div>
-          )}
+          ) : currentDmPerson ? (
+            <div className="relative shrink-0">
+              <button
+                type="button"
+                onClick={() => setMenuOpen((prev) => !prev)}
+                className="w-8 h-8 rounded-full hover:bg-[var(--bg-subtle)] flex items-center justify-center text-[var(--text-secondary)] cursor-pointer"
+                aria-label="Chat options"
+              >
+                <MoreVertical className="w-4.5 h-4.5" />
+              </button>
+              <AnimatePresence>
+                {menuOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, scale: 0.95, y: -4 }}
+                    animate={{ opacity: 1, scale: 1, y: 0 }}
+                    exit={{ opacity: 0, scale: 0.95, y: -4 }}
+                    className="absolute right-0 mt-1 w-44 rounded-xl border border-[var(--border-ink)] bg-[var(--bg-surface)] shadow-xl py-1 z-30"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMenuOpen(false);
+                        openProfile(currentDmPerson.id);
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-[13px] flex items-center gap-2 hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] cursor-pointer"
+                    >
+                      <User className="w-3.5 h-3.5" />
+                      <span>View profile</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => toggleFriend(currentDmPerson.id)}
+                      className="w-full px-3.5 py-2 text-left text-[13px] flex items-center gap-2 hover:bg-[var(--bg-subtle)] text-[var(--text-primary)] cursor-pointer"
+                    >
+                      {friendIds.includes(currentDmPerson.id) ? (
+                        <>
+                          <UserCheck className="w-3.5 h-3.5 text-emerald-500" />
+                          <span>Friends</span>
+                        </>
+                      ) : (
+                        <>
+                          <UserPlus className="w-3.5 h-3.5" />
+                          <span>Add friend</span>
+                        </>
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleBlockBot(currentDmPerson.id);
+                        setMenuOpen(false);
+                        setMobileShowThread(false);
+                      }}
+                      className="w-full px-3.5 py-2 text-left text-[13px] flex items-center gap-2 hover:bg-rose-500/10 text-rose-500 cursor-pointer"
+                    >
+                      <Ban className="w-3.5 h-3.5" />
+                      <span>
+                        {blockedBotIds.includes(currentDmPerson.id)
+                          ? "Unblock"
+                          : "Block user"}
+                      </span>
+                    </button>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+          ) : null}
         </header>
 
         {/* Messages Scroll Area */}
@@ -772,6 +970,25 @@ export function LiveChatWidget() {
           )}
         </div>
 
+        {/* Live Typing Indicator */}
+        <AnimatePresence>
+          {typingText && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              className="px-4 sm:px-6 py-1.5 text-[12px] text-[var(--text-muted)] flex items-center gap-2"
+            >
+              <span className="inline-flex items-center gap-0.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-muted)] animate-bounce [animation-delay:-0.2s]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-muted)] animate-bounce [animation-delay:-0.1s]" />
+                <span className="w-1.5 h-1.5 rounded-full bg-[var(--text-muted)] animate-bounce" />
+              </span>
+              <span>{typingText}</span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
         {/* Reply Preview Strip */}
         <AnimatePresence>
           {replyTo && (
@@ -913,7 +1130,11 @@ export function LiveChatWidget() {
               ref={inputRef}
               type="text"
               value={draft}
-              onChange={(e) => setDraft(e.target.value)}
+              onChange={(e) => {
+                setDraft(e.target.value);
+                pingTyping(e.target.value.trim().length > 0);
+              }}
+              onBlur={() => pingTyping(false)}
               placeholder="Message…"
               className="flex-1 min-w-0 rounded-full bg-[var(--bg-subtle)] px-4 py-2 text-[14.5px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             />
