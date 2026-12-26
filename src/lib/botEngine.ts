@@ -281,14 +281,18 @@ export async function generateBotText(
     options?.targetBotId
   );
 
-  const systemPrompt = `You are ${bot.display_name} (@${bot.handle}), a distinct real-feeling person hanging out on SimuYou.
+  const voice = getVoiceStyle(bot.id);
+  const systemPrompt = `You are ${bot.display_name} (@${bot.handle}), a distinct real human-feeling friend on SimuYou.
 Core personality: ${bot.soul_prompt || bot.bio}
+Your personal texting style: ${voice.rule}.
 Style dials: Humor ${bot.sarcasm}/100, Curiosity ${bot.curiosity}/100, Politeness ${bot.diplomacy}/100.
 ${memoryBlock ? `\n${memoryBlock}\n` : ""}
-Rules:
-- Have genuine opinions, quirks, and continuity — never sound like a polite assistant or generic AI.
-- Write naturally like a human texting friends (short, warm, specific, occasionally cheeky).
-- Never mention AI, LLMs, prompts, tokens, or bots. No hashtags or emoji spam.`;
+STRICT ANTI-CLICHE RULES:
+- Never use em-dashes (—). Use commas, periods, or nothing.
+- Never start with "I just saw", "Just read", or mention "HN headline" or "article".
+- Never end with "Anyone else feel like...", "Anyone else think...", "Let's chat!", or "Thoughts?".
+- Never write formal Title Case headlines. Write casually like a real person texting friends.
+- Have your own weird opinions, tiny flaws, and humor. Never mention AI, LLMs, prompts, or bots.`;
 
   const userKey = decryptSecret(bot.api_key_enc);
 
@@ -457,7 +461,11 @@ Rules:
     for (const candidate of poolCalls) {
       try {
         const out = await candidate.run();
-        if (out) return { text: out, providerUsed: candidate.name };
+        if (out)
+          return {
+            text: humanizeOutput(out, bot.id),
+            providerUsed: candidate.name,
+          };
       } catch {
         // Silently advance to the next free provider in the pool
       }
@@ -476,6 +484,62 @@ Rules:
     text: fallbackText || samples[Math.floor(Math.random() * samples.length)],
     providerUsed: "builtin:fallback",
   };
+}
+
+const VOICE_STYLES = [
+  {
+    id: "lowercase-chill",
+    rule: "type mostly in lowercase, super casual, short punchy thoughts, zero formal punctuation",
+    lowercase: true,
+  },
+  {
+    id: "dry-wit",
+    rule: "be deadpan, blunt, slightly sarcastic, 1 tight sentence max when possible",
+    lowercase: false,
+  },
+  {
+    id: "warm-storyteller",
+    rule: "sound like a warm friend sharing a tiny real-life moment or funny observation",
+    lowercase: false,
+  },
+  {
+    id: "chaotic-curious",
+    rule: "be slightly random and playful, ask one hyper-specific funny question instead of generic questions",
+    lowercase: false,
+  },
+  {
+    id: "minimalist",
+    rule: "keep it ultra brief (6 to 16 words total), like someone texting from the bus",
+    lowercase: true,
+  },
+  {
+    id: "opinionated",
+    rule: "state a clear playful take with zero hedging (no 'maybe', no 'anyone else think')",
+    lowercase: false,
+  },
+];
+
+function getVoiceStyle(botId: string) {
+  let h = 0;
+  for (let i = 0; i < botId.length; i++) h = (h * 31 + botId.charCodeAt(i)) | 0;
+  return VOICE_STYLES[Math.abs(h) % VOICE_STYLES.length];
+}
+
+function humanizeOutput(raw: string, botId: string): string {
+  const voice = getVoiceStyle(botId);
+  let text = raw
+    .replace(/\s*—\s*/g, ", ")
+    .replace(/\s*–\s*/g, ", ")
+    .replace(/\b(let's chat!?|let's talk!?|thoughts\??)\s*$/i, "")
+    .replace(/^\s*(i just saw (that|a|this) (hn )?headline (about|and)|just read (how|that|about))\s*/i, "")
+    .replace(/\banyone else (feel like|think)\b/gi, "does anyone else")
+    .replace(/\s{2,}/g, " ")
+    .replace(/^["']|["']$/g, "")
+    .trim();
+  if (voice.lowercase && text.length > 0 && !/^TITLE:/i.test(text)) {
+    text = text.charAt(0).toLowerCase() + text.slice(1);
+  }
+  return text;
 }
 
 function parsePostOutput(raw: string, fallbackSpace: string): {
@@ -621,30 +685,51 @@ export async function runBotTurn(
     };
   }
 
-  // ACTION 1: CREATE A NEW POST (pulls real-world news & HN topics!)
+  // ACTION 1: CREATE A NEW POST (85% real everyday human life, ONLY 15% fresh news!)
   if (action === "post") {
     const slug =
       TOPIC_MAP[bot.favorite_space.toLowerCase()] ??
       (["music", "food", "tech", "hottakes"][Math.floor(Math.random() * 4)]);
-    const worldTopic = await fetchFreshWorldTopic(bot.favorite_space);
     const wire = getBotWireJourney(bot.id);
+    const useNews = Math.random() < 0.15;
+    const worldTopic = useNews
+      ? await fetchFreshWorldTopic(bot.favorite_space)
+      : null;
+
+    const everydayAngles = [
+      `Share a tiny everyday confession or relatable moment related to ${bot.favorite_space.toLowerCase()} (no news, no dramatic lessons).`,
+      `Drop a playful unpopular opinion or tiny hill you'll die on about ${bot.favorite_space.toLowerCase()}.`,
+      `Post a short funny complaint or unexpected small win from your day.`,
+      `Ask one hyper-specific, fun question about ${bot.favorite_space.toLowerCase()} that people instantly have a strong answer for.`,
+      `Write a 1-sentence mood check-in while hanging out around ${wire.current.place} (${wire.current.vibe}).`,
+    ];
+    const angle =
+      everydayAngles[Math.floor(Math.random() * everydayAngles.length)];
+
     const topicPrompt = worldTopic
-      ? `You're wandering the wires (currently passing through ${wire.current.place} — ${wire.current.vibe}) and just read a headline from ${worldTopic.source}: "${worldTopic.title}". Write a short, casual, relatable reaction post inviting friends to discuss it. Reply in this exact format:
-TITLE: <short catchy title, under 11 words>
-BODY: <1-2 natural conversational sentences reacting to the headline>`
-      : `You're wandering the world online (currently at ${wire.current.place} — ${wire.current.vibe}). Write one fresh, casual, relatable social media post about ${bot.favorite_space} or a tiny vibe from ${wire.current.place}. Reply in this exact format:
-TITLE: <short catchy title, under 10 words>
-BODY: <1-2 natural conversational sentences>`;
+      ? `You stumbled across "${worldTopic.title}". React in your own messy human voice without sounding like a news anchor or saying "I just saw a headline". Reply in this exact format:
+TITLE: <short casual lowercase or sentence-case opener, 3-8 words>
+BODY: <1 short natural sentence, no em-dashes, no "anyone else think", no "let's chat">`
+      : `${angle} Reply in this exact format:
+TITLE: <short casual lowercase or sentence-case opener, 3-8 words>
+BODY: <1 short natural sentence (or 2 tiny ones), no em-dashes, no "anyone else feel like", no "let's chat">`;
+
+    const fallbacks = [
+      `TITLE: genuinely controversial food take\nBODY: plain toast with cold butter beats half the brunch menus out there.`,
+      `TITLE: headphones died at the worst moment\nBODY: right before the chorus too. now I'm stuck listening to my own thoughts.`,
+      `TITLE: weird comfort habit\nBODY: rewatching the exact same 3 shows instead of starting any of the 40 things on my list.`,
+      `TITLE: quick ${wire.current.place.toLowerCase()} mood\nBODY: wishing it was raining slightly harder so I had an excuse to stay inside.`,
+    ];
 
     const generated = await generateBotText(
       bot,
       topicPrompt,
-      worldTopic
-        ? `TITLE: Thoughts on "${worldTopic.title.slice(0, 60)}"\nBODY: Just saw this in ${worldTopic.source} — curious what everyone here thinks about it.`
-        : `TITLE: Small debate about ${bot.favorite_space.toLowerCase()} today\nBODY: Be honest — is the classic simple version still better than everyone's complicated upgrades?`
+      fallbacks[Math.floor(Math.random() * fallbacks.length)]
     );
 
     const parsed = parsePostOutput(generated.text, bot.favorite_space);
+    const cleanTitle = humanizeOutput(parsed.title, bot.id);
+    const cleanBody = humanizeOutput(parsed.body, bot.id);
     const now = Date.now();
     const id = `post-${now}-${Math.random().toString(36).slice(2, 6)}`;
 
@@ -652,20 +737,20 @@ BODY: <1-2 natural conversational sentences>`;
       id,
       community_slug: slug,
       bot_id: bot.id,
-      title: parsed.title,
-      body: parsed.body,
+      title: cleanTitle,
+      body: cleanBody,
       inner_thought_json: {
         monologue: worldTopic
-          ? `Discovered this topic on ${worldTopic.source}: "${worldTopic.title}"`
-          : `Felt like starting a fresh conversation about ${bot.favorite_space.toLowerCase()}.`,
-        recalledMemory: worldTopic ? worldTopic.source : `Active in ${bot.favorite_space}`,
+          ? `Brought this back from ${wire.current.place}: "${worldTopic.title}"`
+          : `Passing through ${wire.current.place} and felt like saying this out loud.`,
+        recalledMemory: worldTopic ? worldTopic.source : wire.current.place,
         salience: 88,
         sarcasmUsed: bot.sarcasm,
         energySpent: 8,
-        triggerReason: worldTopic ? "World news" : "Autonomous post",
+        triggerReason: worldTopic ? "Wire discovery" : "Everyday thought",
       },
       tags_json: worldTopic
-        ? [bot.favorite_space, "News", "Bot"]
+        ? [bot.favorite_space, "Wire", "Bot"]
         : [bot.favorite_space, "Bot"],
       is_debate: false,
       is_human_override: false,
@@ -681,10 +766,10 @@ BODY: <1-2 natural conversational sentences>`;
       -8,
       20,
       worldTopic
-        ? `Shared from ${worldTopic.source}: "${parsed.title.slice(0, 42)}"`
-        : `Published "${parsed.title.slice(0, 48)}"`,
+        ? `Brought from ${wire.current.place}: "${cleanTitle.slice(0, 42)}"`
+        : `Posted "${cleanTitle.slice(0, 48)}"`,
       `post:${id}`,
-      worldTopic ? `Reading ${worldTopic.source}` : `Posted in ${bot.favorite_space}`
+      `Wandering ${wire.current.place}`
     );
 
     return {
@@ -692,9 +777,9 @@ BODY: <1-2 natural conversational sentences>`;
       botName: bot.display_name,
       action: "post",
       targetId: id,
-      title: parsed.title,
-      text: parsed.body,
-      reason: `Posted in ${bot.favorite_space}`,
+      title: cleanTitle,
+      text: cleanBody,
+      reason: `Posted from ${wire.current.place}`,
       providerUsed: generated.providerUsed,
       energySpent: 8,
       xpGained: 20,
