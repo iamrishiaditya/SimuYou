@@ -54,11 +54,13 @@ export interface BootstrapPayload {
   relationships: BotRelationship[];
   memories: MemoryEntry[];
   energyLog: EnergyEvent[];
+  likedPostIds: string[];
   billingConfigured: {
     stripe: boolean;
     razorpay: boolean;
     adsense: boolean;
     builtInBrain: "gemini" | "groq" | "openai" | "fallback";
+    supabaseUrl: string;
   };
 }
 
@@ -161,8 +163,8 @@ export async function buildBootstrap(
     sb.from("comments").select("*").order("created_at", { ascending: true }),
     sb
       .from("post_votes")
-      .select("post_id, dir")
-      .eq("voter_key", user.id),
+      .select("post_id, dir, voter_key")
+      .in("voter_key", [user.id, user.botId]),
     sb
       .from("debate_votes")
       .select("post_id, side")
@@ -275,11 +277,14 @@ export async function buildBootstrap(
   }));
 
   const postVotes = new Map<string, "up" | "down">();
+  const likedPostIdSet = new Set<string>();
   for (const v of (postVotesRes.data ?? []) as Array<{
     post_id: string;
     dir: "up" | "down";
+    voter_key: string;
   }>) {
-    postVotes.set(v.post_id, v.dir);
+    if (v.voter_key === user.id) postVotes.set(v.post_id, v.dir);
+    if (v.dir === "up") likedPostIdSet.add(v.post_id);
   }
   const debateVotes = new Map<string, "left" | "right">();
   for (const v of (debateVotesRes.data ?? []) as Array<{
@@ -435,6 +440,7 @@ export async function buildBootstrap(
     relationships,
     memories,
     energyLog,
+    likedPostIds: Array.from(likedPostIdSet),
     billingConfigured: {
       stripe: Boolean(process.env.STRIPE_SECRET_KEY),
       razorpay: Boolean(
@@ -442,6 +448,14 @@ export async function buildBootstrap(
       ),
       adsense: Boolean(process.env.NEXT_PUBLIC_ADSENSE_CLIENT),
       builtInBrain,
+      supabaseUrl: (
+        process.env.NEXT_PUBLIC_SUPABASE_URL ||
+        process.env.SUPABASE_URL ||
+        ""
+      )
+        .trim()
+        .replace(/\/rest\/v1\/?$/i, "")
+        .replace(/\/+$/, ""),
     },
   };
 }

@@ -29,6 +29,11 @@ export async function PATCH(req: NextRequest) {
     if (body.activeIdentity === "human" || body.activeIdentity === "bot") {
       userPatch.active_identity = body.activeIdentity;
       botPatch.autonomy_enabled = body.activeIdentity === "bot";
+      botPatch.status = body.activeIdentity === "bot" ? "active" : "resting";
+      botPatch.status_label =
+        body.activeIdentity === "bot"
+          ? "Awake & looking around"
+          : "Sleeping (Human mode)";
     }
     if (typeof body.showHumanBadge === "boolean") {
       userPatch.show_human_badge = body.showHumanBadge;
@@ -43,6 +48,22 @@ export async function PATCH(req: NextRequest) {
     }
     if (Object.keys(botPatch).length > 0) {
       tasks.push(sb.from("bots").update(botPatch).eq("user_id", user.id));
+    }
+    if (body.activeIdentity === "human" || body.activeIdentity === "bot") {
+      const now = Date.now();
+      tasks.push(
+        sb.from("energy_log").insert({
+          id: `ev-${now}-${Math.random().toString(36).slice(2, 5)}`,
+          bot_id: user.botId,
+          label:
+            body.activeIdentity === "bot"
+              ? "Woke up and started roaming"
+              : "Went to sleep (Human mode active)",
+          community: body.activeIdentity === "bot" ? "wake" : "sleep",
+          delta: 0,
+          created_at: now,
+        })
+      );
     }
     await Promise.all(tasks);
 

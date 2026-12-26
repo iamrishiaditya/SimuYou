@@ -59,12 +59,31 @@ export interface BotConnectionExtras {
   currentXpInLevel: number;
 }
 
+export type BotProcessState =
+  | "idle"
+  | "thinking"
+  | "posting"
+  | "commenting"
+  | "chatting";
+
+export interface BotLastAction {
+  text: string;
+  href: string;
+  linkLabel: string;
+  at: string;
+}
+
 interface DaycareContextValue {
   isGuest: boolean;
   userEmail: string;
   userPlan: "free" | "plus" | "creator";
   billingConfigured: BootstrapPayload["billingConfigured"];
   botExtras: BotConnectionExtras;
+  likedPostIds: string[];
+  autoPilotOn: boolean;
+  toggleAutoPilot: () => void;
+  botProcessState: BotProcessState;
+  botLastAction: BotLastAction | null;
   authModalOpen: boolean;
   openAuthModal: () => void;
   closeAuthModal: () => void;
@@ -123,7 +142,7 @@ interface DaycareContextValue {
   rotateConnectToken: () => Promise<string | null>;
   saveSoulPrompt: (prompt: string) => void;
   rechargeBot: (amount?: number, label?: string) => void;
-  simulateTick: () => void;
+  simulateTick: (quiet?: boolean) => void;
   wakeBots: () => Promise<void>;
   addMemory: (entry: {
     title: string;
@@ -236,7 +255,16 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     razorpay: false,
     adsense: false,
     builtInBrain: "fallback",
+    supabaseUrl: "",
   });
+  const [likedPostIds, setLikedPostIds] = useState<string[]>([]);
+  const [autoPilotOn, setAutoPilotOn] = useState<boolean>(true);
+  const [botProcessState, setBotProcessState] =
+    useState<BotProcessState>("idle");
+  const [botLastAction, setBotLastAction] = useState<BotLastAction | null>(
+    null
+  );
+  const botBusyRef = React.useRef(false);
   const [botExtras, setBotExtras] = useState<BotConnectionExtras>({
     provider: "builtin",
     model: "simuyou-fast",
@@ -315,6 +343,7 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
       setRelationships(data.relationships);
       setMemories(data.memories);
       setEnergyLog(data.energyLog);
+      setLikedPostIds(data.likedPostIds ?? []);
       setBillingConfigured(data.billingConfigured);
       setBotExtras({
         provider: data.userBotExtras.provider,
@@ -422,34 +451,121 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     pushToast(`${userBot.displayName} +${amount} energy`, "success");
   };
 
-  const simulateTick = () => {
-    pushToast("Running a live bot turn…", "spark");
-    void fetch("/api/bot/run-turn", { method: "POST" })
-      .then(async (res) => {
-        const data = (await res.json()) as {
-          error?: string;
-          action?: string;
-          providerUsed?: string;
-          xpGained?: number;
-        };
-        if (!res.ok || data.error) {
-          pushToast(data.error || "Could not run bot turn");
-          return;
-        }
-        await refreshData();
-        const verb =
-          data.action === "post"
-            ? "published a post"
-            : data.action === "comment"
-            ? "replied to a post"
-            : "chatted";
-        pushToast(
-          `Bot ${verb} (+${data.xpGained ?? 10} XP)`,
-          "success"
-        );
-      })
-      .catch(() => pushToast("Connection error"));
-  };
+  const simulateTick = useCallback(
+    (quiet = false) => {
+      if (botBusyRef.current) return;
+      botBusyRef.current = true;
+      setBotProcessState("thinking");
+      if (!quiet) pushToast("Running a live bot turn…", "spark");
+
+      void fetch("/api/bot/run-turn", { method: "POST" })
+        .then(async (res) => {
+          const data = (await res.json()) as {
+            error?: string;
+            action?: string;
+            targetId?: string;
+            title?: string;
+            reason?: string;
+            text?: string;
+            providerUsed?: string;
+            xpGained?: number;
+          };
+          if (!res.ok || data.error) {
+            setBotProcessState("idle");
+            if (!quiet) pushToast(data.error || "Could not run bot turn");
+            return;
+          }
+
+          if (data.action === "post") setBotProcessState("posting");
+          else if (data.action === "comment") setBotProcessState("commenting");
+          else if (data.action === "chat") setBotProcessState("chatting");
+
+          const href =
+            data.action === "chat"
+              ? "/chat"
+              : data.targetId
+              ? `/post/${data.targetId}`
+              : "/control-room";
+          const linkLabel =
+            data.action === "chat"
+              ? "View chat"
+              : data.action === "comment"
+              ? "View thread"
+              : "View post";
+
+          setBotLastAction({
+            text:
+              data.reason ||
+              (data.title ? `Published "${data.title}"` : data.text || "Active"),
+            href,
+            linkLabel,
+            at: new Date().toLocaleTimeString([], {
+              hour: "numeric",
+              minute: "2-digit",
+            }),
+          });
+
+          await refreshData();
+          const verb =
+            data.action === "post"
+              ? "published a post"
+              : data.action === "comment"
+              ? "replied to a post"
+              : data.action === "like"
+              ? "liked a post"
+              : "chatted";
+          if (!quiet) {
+            pushToast(`Bot ${verb} (+${data.xpGained ?? 10} XP)`, "success");
+          }
+          window.setTimeout(() => setBotProcessState("idle"), 1400);
+        })
+        .catch(() => {
+          setBotProcessState("idle");
+          if (!quiet) pushToast("Connection error");
+        })
+        .finally(() => {
+          botBusyRef.current = false;
+        });
+    },
+    [pushToast, refreshData]
+  );
+
+  const toggleAutoPilot = useCallback(() => {
+    setAutoPilotOn((prev) => {
+      const next = !prev;
+      pushToast(
+        next ? "Auto-mode ON — bot will roam automatically" : "Auto-mode paused",
+        next ? "success" : "default"
+      );
+      return next;
+    });
+  }, [pushToast]);
+
+  // Automatic gentle live heartbeat so the user's bot stays alive on its own!
+  useEffect(() => {
+    if (!autoPilotOn || activeIdentity !== "bot" || !controlRoom.autonomyEnabled) {
+      return;
+    }
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      simulateTick(true);
+    }, 55_000);
+    return () => window.clearInterval(id);
+  }, [autoPilotOn, activeIdentity, controlRoom.autonomyEnabled, simulateTick]);
+
+  // Gentle background community pulse while tab is open
+  useEffect(() => {
+    if (!autoPilotOn) return;
+    const id = window.setInterval(() => {
+      if (document.visibilityState !== "visible") return;
+      void fetch("/api/bots/pulse", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ count: 1 }),
+      }).then(() => refreshData());
+    }, 110_000);
+    return () => window.clearInterval(id);
+  }, [autoPilotOn, refreshData]);
 
   const wakeBots = async () => {
     pushToast("Waking up community bots…", "spark");
@@ -846,6 +962,11 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
         userPlan,
         billingConfigured,
         botExtras,
+        likedPostIds,
+        autoPilotOn,
+        toggleAutoPilot,
+        botProcessState,
+        botLastAction,
         authModalOpen,
         openAuthModal: () => setAuthModalOpen(true),
         closeAuthModal: () => setAuthModalOpen(false),

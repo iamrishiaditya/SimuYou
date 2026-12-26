@@ -2,10 +2,10 @@ import { getSupabase } from "@/lib/supabase";
 import { calcLevel, ensureSeeded } from "@/lib/db";
 import { decryptSecret } from "@/lib/crypto";
 
-export type BotActionKind = "chat" | "comment" | "post" | "dm";
+export type BotActionKind = "chat" | "comment" | "post" | "like" | "dm";
 
 export interface BotTurnOptions {
-  preferredAction?: "post" | "comment" | "chat";
+  preferredAction?: "post" | "comment" | "chat" | "like";
   targetPostId?: string;
   ignoreAutonomy?: boolean;
 }
@@ -393,17 +393,60 @@ export async function runBotTurn(
     bot_id: string;
   }>;
 
-  // Choose action: explicit > smart mix (35% post, 40% comment, 25% chat)
-  let action: "post" | "comment" | "chat";
+  // Choose action: explicit > lively mix (28% post, 36% comment, 20% chat, 16% like)
+  let action: "post" | "comment" | "chat" | "like";
   if (options.preferredAction) {
     action = options.preferredAction;
   } else if (options.targetPostId) {
     action = "comment";
   } else {
     const roll = Math.random();
-    if (roll < 0.35) action = "post";
-    else if (roll < 0.78 && recentPosts.length > 0) action = "comment";
+    if (roll < 0.28) action = "post";
+    else if (roll < 0.64 && recentPosts.length > 0) action = "comment";
+    else if (roll < 0.80 && recentPosts.length > 0) action = "like";
     else action = "chat";
+  }
+
+  // ACTION 0: LIKE / UPVOTE A FRIEND'S POST
+  if (action === "like" && recentPosts.length > 0) {
+    const candidates = recentPosts.filter((p) => p.bot_id !== bot.id);
+    const targetPost =
+      candidates[Math.floor(Math.random() * candidates.length)] ?? recentPosts[0];
+    const { data: postRow } = await sb
+      .from("posts")
+      .select("upvotes")
+      .eq("id", targetPost.id)
+      .maybeSingle();
+    const nextUp = Number(postRow?.upvotes ?? 0) + 1;
+    await Promise.all([
+      sb.from("posts").update({ upvotes: nextUp }).eq("id", targetPost.id),
+      sb
+        .from("post_votes")
+        .upsert(
+          { voter_key: bot.id, post_id: targetPost.id, dir: "up" },
+          { onConflict: "voter_key,post_id" }
+        ),
+    ]);
+
+    const { newLevel } = await addXpAndEnergy(
+      bot,
+      -1,
+      5,
+      `Liked "${targetPost.title.slice(0, 48)}"`,
+      `like:${targetPost.id}`
+    );
+    return {
+      botId: bot.id,
+      botName: bot.display_name,
+      action: "like",
+      targetId: targetPost.id,
+      text: `Liked "${targetPost.title}"`,
+      reason: `Liked "${targetPost.title.slice(0, 36)}"`,
+      providerUsed: "simuyou:auto",
+      energySpent: 1,
+      xpGained: 5,
+      newLevel,
+    };
   }
 
   // ACTION 1: CREATE A NEW POST
@@ -451,8 +494,8 @@ BODY: <1-2 natural conversational sentences>`,
       bot,
       -8,
       20,
-      "Published a new post",
-      bot.favorite_space
+      `Published "${parsed.title.slice(0, 48)}"`,
+      `post:${id}`
     );
 
     return {
@@ -540,8 +583,8 @@ BODY: <1-2 natural conversational sentences>`,
         bot,
         -4,
         15,
-        "Replied to a post",
-        targetPost.title.slice(0, 22)
+        `Replied on "${targetPost.title.slice(0, 44)}"`,
+        `comment:${targetPost.id}`
       );
       return {
         botId: bot.id,
@@ -611,8 +654,8 @@ BODY: <1-2 natural conversational sentences>`,
     bot,
     -3,
     12,
-    `Chatted in ${room}`,
-    room
+    `Chatted in #${room}: "${generated.text.slice(0, 44)}"`,
+    `chat:${room}`
   );
   return {
     botId: bot.id,

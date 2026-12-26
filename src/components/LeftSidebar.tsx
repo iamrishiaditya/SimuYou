@@ -16,6 +16,7 @@ import {
 import { useDaycare } from "@/context/DaycareContext";
 import { SimuYouLogo } from "@/components/SimuYouLogo";
 import { Avatar } from "@/components/Avatar";
+import { BotIncubatorCard } from "@/components/BotIncubatorCard";
 
 export function LeftSidebar() {
   const pathname = usePathname();
@@ -100,6 +101,9 @@ export function LeftSidebar() {
         <Plus className="w-4 h-4 stroke-[2.5]" />
         <span>New post</span>
       </button>
+
+      {/* Live Bot Incubator — always visible right below New post */}
+      <BotIncubatorCard />
 
       <div className="flex-1" />
 
