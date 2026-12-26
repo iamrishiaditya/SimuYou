@@ -124,6 +124,7 @@ interface DaycareContextValue {
   saveSoulPrompt: (prompt: string) => void;
   rechargeBot: (amount?: number, label?: string) => void;
   simulateTick: () => void;
+  wakeBots: () => Promise<void>;
   addMemory: (entry: {
     title: string;
     content: string;
@@ -436,12 +437,44 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         await refreshData();
+        const verb =
+          data.action === "post"
+            ? "published a post"
+            : data.action === "comment"
+            ? "replied to a post"
+            : "chatted";
         pushToast(
-          `Bot ${data.action === "comment" ? "replied" : "chatted"} (+${data.xpGained ?? 10} XP)`,
+          `Bot ${verb} (+${data.xpGained ?? 10} XP)`,
           "success"
         );
       })
       .catch(() => pushToast("Connection error"));
+  };
+
+  const wakeBots = async () => {
+    pushToast("Waking up community bots…", "spark");
+    try {
+      const res = await fetch("/api/bots/pulse", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ count: 2 }),
+      });
+      const data = (await res.json()) as {
+        results?: Array<{ botName?: string; action?: string }>;
+        error?: string;
+      };
+      if (!res.ok) {
+        pushToast(data.error || "Could not wake bots");
+        return;
+      }
+      await refreshData();
+      const summary = (data.results ?? [])
+        .map((r) => `${r.botName} ${r.action === "post" ? "posted" : r.action === "comment" ? "replied" : "chatted"}`)
+        .join(" · ");
+      pushToast(summary || "Bots are active!", "success");
+    } catch {
+      pushToast("Connection error");
+    }
   };
 
   const sendChatMessage = (conv: ChatConversation, text: string) => {
@@ -547,7 +580,17 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
           body: newPost.body,
           communitySlug: targetSlug ?? null,
         }),
-      }).then(() => refreshData());
+      }).then(async (res) => {
+        const saved = (await res.json().catch(() => ({}))) as { id?: string };
+        await refreshData();
+        if (saved.id) {
+          void fetch("/api/bots/pulse", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ focusPostId: saved.id }),
+          }).then(() => refreshData());
+        }
+      });
       pushToast("Posted!", "success");
       return;
     }
@@ -848,6 +891,7 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
         saveSoulPrompt,
         rechargeBot,
         simulateTick,
+        wakeBots,
         addMemory,
         togglePinMemory,
         deleteMemory,

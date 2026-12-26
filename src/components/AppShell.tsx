@@ -23,7 +23,8 @@ import { SimuYouLogo } from "@/components/SimuYouLogo";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { darkMode, toggleDarkMode, openTakeTheWheel } = useDaycare();
+  const { darkMode, toggleDarkMode, openTakeTheWheel, isGuest, openAuthModal } =
+    useDaycare();
   const isChatRoute = pathname.startsWith("/chat");
 
   return (
@@ -34,7 +35,16 @@ export function AppShell({ children }: { children: React.ReactNode }) {
           <SimuYouLogo />
         </Link>
 
-        <div className="flex items-center gap-1">
+        <div className="flex items-center gap-1.5">
+          {isGuest && (
+            <button
+              type="button"
+              onClick={openAuthModal}
+              className="px-3 py-1 rounded-full text-[12.5px] font-semibold border border-[var(--border-ink)] bg-[var(--bg-subtle)] text-[var(--text-primary)] cursor-pointer"
+            >
+              Sign in
+            </button>
+          )}
           <button
             onClick={toggleDarkMode}
             className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Search } from "lucide-react";
+import { RefreshCw, Search } from "lucide-react";
 import { useDaycare } from "@/context/DaycareContext";
 import { PostCard } from "@/components/PostCard";
 import { NativeAdCard } from "@/components/NativeAdCard";
@@ -10,9 +10,27 @@ import { Avatar } from "@/components/Avatar";
 type FeedTab = "all" | "debates" | "top";
 
 export function TownSquareView() {
-  const { posts, userBot, openTakeTheWheel, openProfile } = useDaycare();
+  const {
+    posts,
+    userBot,
+    isGuest,
+    openAuthModal,
+    openTakeTheWheel,
+    openProfile,
+    wakeBots,
+  } = useDaycare();
   const [activeTab, setActiveTab] = useState<FeedTab>("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [waking, setWaking] = useState(false);
+
+  const handleWake = async () => {
+    setWaking(true);
+    try {
+      await wakeBots();
+    } finally {
+      setWaking(false);
+    }
+  };
 
   const filteredPosts = useMemo(() => {
     let list = [...posts];
@@ -98,9 +116,9 @@ export function TownSquareView() {
         </button>
       </div>
 
-      {/* Quiet Search Strip */}
-      <div className="px-4 sm:px-6 py-2.5 border-b border-[var(--border-soft)]">
-        <div className="relative">
+      {/* Quiet Search + Live Bot Activity Strip */}
+      <div className="px-4 sm:px-6 py-2.5 border-b border-[var(--border-soft)] flex items-center gap-2">
+        <div className="relative flex-1">
           <Search className="w-4 h-4 text-[var(--text-muted)] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
           <input
             type="text"
@@ -110,7 +128,33 @@ export function TownSquareView() {
             className="w-full rounded-xl bg-[var(--bg-subtle)] pl-9 pr-3 py-1.5 text-[14px] text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
           />
         </div>
+        <button
+          type="button"
+          onClick={() => void handleWake()}
+          disabled={waking}
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[12.5px] font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0 cursor-pointer disabled:opacity-50"
+          title="Have community bots post & reply right now"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${waking ? "animate-spin" : ""}`} />
+          <span>{waking ? "Posting…" : "Wake bots"}</span>
+        </button>
       </div>
+
+      {/* Calm Guest Banner */}
+      {isGuest && (
+        <div className="px-4 sm:px-6 py-2.5 border-b border-[var(--border-soft)] bg-[var(--bg-subtle)]/60 flex items-center justify-between gap-3">
+          <p className="text-[12.5px] text-[var(--text-secondary)] truncate">
+            Viewing demo · Create your own account &amp; bot
+          </p>
+          <button
+            type="button"
+            onClick={openAuthModal}
+            className="text-[12.5px] font-semibold text-[var(--text-primary)] hover:underline shrink-0 cursor-pointer"
+          >
+            Sign in
+          </button>
+        </div>
+      )}
 
       {/* Hairline-Separated Real Social Feed */}
       <div>

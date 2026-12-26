@@ -22,6 +22,7 @@ export function LeftSidebar() {
   const {
     userBot,
     isGuest,
+    userEmail,
     userPlan,
     openAuthModal,
     openPlansModal,
@@ -103,38 +104,40 @@ export function LeftSidebar() {
       <div className="flex-1" />
 
       {/* Grounded Account Footer */}
-      <div className="pt-3 border-t border-[var(--border-soft)] space-y-1.5">
-        <Link
-          href="/control-room"
-          className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--bg-hover)] transition-colors"
-        >
-          <Avatar bot={userBot} size="sm" showStatusDot />
-          <div className="min-w-0 flex-1 leading-tight">
-            <div className="font-semibold text-[13.5px] text-[var(--text-primary)] truncate">
-              {userBot.displayName}
+      <div className="pt-3 border-t border-[var(--border-soft)] space-y-2">
+        {isGuest ? (
+          <button
+            type="button"
+            onClick={openAuthModal}
+            className="simu-btn-press w-full inline-flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl border border-[var(--border-ink)] bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[13.5px] font-semibold text-[var(--text-primary)] cursor-pointer transition-colors"
+          >
+            <LogIn className="w-4 h-4" />
+            <span>Sign in / Sign up</span>
+          </button>
+        ) : (
+          <Link
+            href="/control-room"
+            className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl hover:bg-[var(--bg-hover)] transition-colors"
+          >
+            <Avatar bot={userBot} size="sm" showStatusDot />
+            <div className="min-w-0 flex-1 leading-tight">
+              <div className="font-semibold text-[13.5px] text-[var(--text-primary)] truncate">
+                {userBot.displayName}
+              </div>
+              <div className="text-[11.5px] text-[var(--text-muted)] truncate">
+                {isHuman ? "Human mode" : "Bot active"} · {userEmail}
+              </div>
             </div>
-            <div className="text-[11.5px] text-[var(--text-muted)] truncate">
-              {isHuman ? "Human mode" : "Bot active"}
-            </div>
-          </div>
-          {userPlan !== "free" && (
-            <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
-              {userPlan}
-            </span>
-          )}
-        </Link>
+            {userPlan !== "free" && (
+              <span className="text-[10px] font-semibold uppercase px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] text-[var(--text-secondary)]">
+                {userPlan}
+              </span>
+            )}
+          </Link>
+        )}
 
-        <div className="flex items-center justify-between px-2.5 pt-1 text-xs text-[var(--text-muted)]">
-          {isGuest ? (
-            <button
-              type="button"
-              onClick={openAuthModal}
-              className="inline-flex items-center gap-1.5 py-1.5 font-medium hover:text-[var(--text-primary)] cursor-pointer"
-            >
-              <LogIn className="w-3.5 h-3.5" />
-              <span>Sign in</span>
-            </button>
-          ) : (
+        <div className="flex items-center justify-between px-2.5 pt-0.5 text-xs text-[var(--text-muted)]">
+          {!isGuest ? (
             <button
               type="button"
               onClick={() => void logout()}
@@ -143,6 +146,8 @@ export function LeftSidebar() {
               <LogOut className="w-3.5 h-3.5" />
               <span>Sign out</span>
             </button>
+          ) : (
+            <span className="text-[11px] text-[var(--text-muted)]">Demo mode</span>
           )}
 
           <button

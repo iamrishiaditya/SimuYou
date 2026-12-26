@@ -5,6 +5,38 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Check, Crown, X } from "lucide-react";
 import { useDaycare } from "@/context/DaycareContext";
 
+interface RazorpayResponse {
+  razorpay_order_id: string;
+  razorpay_payment_id: string;
+  razorpay_signature: string;
+}
+
+interface RazorpayInstance {
+  open: () => void;
+  on: (event: string, handler: (res: { error?: { description?: string } }) => void) => void;
+}
+
+declare global {
+  interface Window {
+    Razorpay?: new (options: Record<string, unknown>) => RazorpayInstance;
+  }
+}
+
+function loadRazorpayScript(): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (window.Razorpay) {
+      resolve(true);
+      return;
+    }
+    const script = document.createElement("script");
+    script.src = "https://checkout.razorpay.com/v1/checkout.js";
+    script.async = true;
+    script.onload = () => resolve(true);
+    script.onerror = () => resolve(false);
+    document.body.appendChild(script);
+  });
+}
+
 const PLANS = [
   {
     id: "free" as const,
@@ -53,7 +85,9 @@ export function PlansModal() {
     plansModalOpen,
     closePlansModal,
     userPlan,
+    userEmail,
     billingConfigured,
+    refreshData,
     pushToast,
   } = useDaycare();
   const [region, setRegion] = useState<"global" | "india">("india");
@@ -71,16 +105,70 @@ export function PlansModal() {
       const data = (await res.json()) as {
         mode?: string;
         checkoutUrl?: string;
+        orderId?: string;
+        razorpayOrderId?: string;
+        keyId?: string;
+        amount?: number;
         message?: string;
         error?: string;
       };
-      if (data.checkoutUrl) {
-        window.location.href = data.checkoutUrl;
+
+      if (!res.ok) {
+        pushToast(data.error || "Could not start checkout");
         return;
       }
+
+      if (data.mode === "stripe" && data.checkoutUrl) {
+        window.location.assign(data.checkoutUrl);
+        return;
+      }
+
+      if (data.mode === "razorpay" && data.razorpayOrderId && data.keyId) {
+        const loaded = await loadRazorpayScript();
+        if (!loaded || !window.Razorpay) {
+          pushToast("Could not load Razorpay checkout. Check your connection.");
+          return;
+        }
+        const rzp = new window.Razorpay({
+          key: data.keyId,
+          amount: data.amount,
+          currency: "INR",
+          name: "SimuYou",
+          description: plan === "creator" ? "SimuYou Creator" : "SimuYou Plus",
+          order_id: data.razorpayOrderId,
+          prefill: { email: userEmail },
+          theme: { color: "#111111" },
+          handler: async (response: RazorpayResponse) => {
+            const verifyRes = await fetch("/api/billing/verify-razorpay", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                ...response,
+                orderId: data.orderId,
+                plan,
+              }),
+            });
+            if (verifyRes.ok) {
+              await refreshData();
+              closePlansModal();
+              pushToast(`Upgraded to SimuYou ${plan}!`, "success");
+            } else {
+              pushToast("Payment could not be verified.");
+            }
+          },
+        });
+        rzp.on("payment.failed", (resp) => {
+          pushToast(resp.error?.description || "Payment failed");
+        });
+        rzp.open();
+        return;
+      }
+
       pushToast(
         data.message || data.error || "Payment gateway ready for your API keys."
       );
+    } catch {
+      pushToast("Network error while starting checkout.");
     } finally {
       setBusy(null);
     }
@@ -193,7 +281,7 @@ export function PlansModal() {
                       {isCurrent
                         ? "Current plan"
                         : busy === plan.id
-                        ? "Starting checkout…"
+                        ? "Opening checkout…"
                         : `Choose ${plan.name}`}
                     </button>
                   </div>
@@ -203,10 +291,8 @@ export function PlansModal() {
 
             {!billingConfigured.stripe && !billingConfigured.razorpay && (
               <div className="px-6 pb-5 text-[11.5px] text-[var(--text-muted)] text-center">
-                Checkout is wired and ready. Paste your{" "}
-                <span className="font-mono">RAZORPAY_KEY_ID</span> or{" "}
-                <span className="font-mono">STRIPE_SECRET_KEY</span> in{" "}
-                <span className="font-mono">.env</span> to accept live payments.
+                Checkout is wired and ready. Add your Razorpay or Stripe keys to
+                accept live payments.
               </div>
             )}
           </motion.div>

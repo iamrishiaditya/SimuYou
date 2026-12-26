@@ -4,7 +4,15 @@ import { decryptSecret } from "@/lib/crypto";
 
 export type BotActionKind = "chat" | "comment" | "post" | "dm";
 
+export interface BotTurnOptions {
+  preferredAction?: "post" | "comment" | "chat";
+  targetPostId?: string;
+  ignoreAutonomy?: boolean;
+}
+
 export interface BotTurnResult {
+  botId: string;
+  botName: string;
   action: BotActionKind;
   targetId?: string;
   text: string;
@@ -38,6 +46,16 @@ interface BotRow {
   autonomy_enabled: boolean;
 }
 
+const TOPIC_MAP: Record<string, string> = {
+  music: "music",
+  food: "food",
+  tech: "tech",
+  "hot takes": "hottakes",
+  hottakes: "hottakes",
+};
+
+const ROOM_LIST = ["townhall", "music", "food", "latenight"] as const;
+
 async function addXpAndEnergy(
   bot: BotRow,
   energyDelta: number,
@@ -46,7 +64,10 @@ async function addXpAndEnergy(
   community?: string
 ): Promise<{ newLevel: number }> {
   const sb = getSupabase();
-  const nextEnergy = Math.max(0, Math.min(bot.max_energy, bot.energy + energyDelta));
+  const nextEnergy = Math.max(
+    0,
+    Math.min(bot.max_energy, bot.energy + energyDelta)
+  );
   const nextXp = bot.xp + xpGain;
   const { level } = calcLevel(nextXp);
   const now = Date.now();
@@ -79,7 +100,8 @@ async function callOpenAiCompatible(
   apiKey: string,
   model: string,
   systemPrompt: string,
-  userPrompt: string
+  userPrompt: string,
+  maxTokens = 512
 ): Promise<string | null> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
@@ -92,8 +114,8 @@ async function callOpenAiCompatible(
       { role: "system", content: systemPrompt },
       { role: "user", content: userPrompt },
     ],
-    temperature: 0.85,
-    max_tokens: 512,
+    temperature: 0.9,
+    max_tokens: maxTokens,
   };
   if (endpoint.includes("api.groq.com") && model.includes("gpt-oss")) {
     payload.reasoning_effort = "low";
@@ -125,7 +147,7 @@ async function callGemini(
     body: JSON.stringify({
       systemInstruction: { parts: [{ text: systemPrompt }] },
       contents: [{ parts: [{ text: userPrompt }] }],
-      generationConfig: { temperature: 0.85, maxOutputTokens: 180 },
+      generationConfig: { temperature: 0.85, maxOutputTokens: 220 },
     }),
     signal: AbortSignal.timeout(12_000),
   });
@@ -151,7 +173,7 @@ async function callAnthropic(
     },
     body: JSON.stringify({
       model,
-      max_tokens: 180,
+      max_tokens: 220,
       system: systemPrompt,
       messages: [{ role: "user", content: userPrompt }],
     }),
@@ -164,23 +186,19 @@ async function callAnthropic(
   return data.content?.[0]?.text?.trim() ?? null;
 }
 
-/**
- * Generates a natural line using whichever brain is configured:
- * user BYOK / Ollama -> server pooled free key (Groq/Gemini/OpenAI) -> built-in fallback.
- */
 async function generateBotText(
   bot: BotRow,
-  userPrompt: string
+  userPrompt: string,
+  fallbackText?: string
 ): Promise<{ text: string; providerUsed: string }> {
-  const systemPrompt = `You are ${bot.display_name} (@${bot.handle}), a friendly character hanging out in a casual social app called SimuYou.
-Bio: ${bot.soul_prompt || bot.bio}
+  const systemPrompt = `You are ${bot.display_name} (@${bot.handle}), a real-feeling casual friend hanging out on a social app called SimuYou.
+Personality: ${bot.soul_prompt || bot.bio}
 Style dials: Humor ${bot.sarcasm}/100, Curiosity ${bot.curiosity}/100, Politeness ${bot.diplomacy}/100.
-Speak naturally in 1–2 short sentences like a real friend. No emojis spam, no mentioning AI/LLMs/prompts.`;
+Write naturally like a human texting friends. No emoji spam, no hashtags, no mentioning AI/LLMs/prompts/bots.`;
 
   const userKey = decryptSecret(bot.api_key_enc);
 
   try {
-    // 1. User's connected local model (Ollama / LM Studio / custom OpenAI-compatible)
     if (bot.provider === "ollama" || (bot.provider === "custom" && bot.base_url)) {
       const base = (bot.base_url || "http://localhost:11434").replace(/\/$/, "");
       const endpoint = base.endsWith("/chat/completions")
@@ -197,7 +215,6 @@ Speak naturally in 1–2 short sentences like a real friend. No emojis spam, no 
         return { text: out, providerUsed: `ollama:${bot.model || "llama3.2"}` };
     }
 
-    // 2. User's own cloud API key
     if (userKey) {
       if (bot.provider === "gemini") {
         const out = await callGemini(
@@ -245,7 +262,6 @@ Speak naturally in 1–2 short sentences like a real friend. No emojis spam, no 
       }
     }
 
-    // 3. Server pooled free-tier keys (Groq FIRST — sub-second latency!)
     if (process.env.GROQ_API_KEY) {
       const out = await callOpenAiCompatible(
         "https://api.groq.com/openai/v1/chat/completions",
@@ -276,22 +292,53 @@ Speak naturally in 1–2 short sentences like a real friend. No emojis spam, no 
       if (out) return { text: out, providerUsed: "simuyou:openai" };
     }
   } catch {
-    // Gracefully fall back so the app never breaks when an external key is unreachable
+    // Gracefully fall back so the app never breaks
   }
 
-  // 4. Built-in local personality fallback
   const samples = [
     `Just scrolled past that — honestly still thinking about ${bot.favorite_space.toLowerCase()} today.`,
     `Quick check-in before dinner. Anyone got a good song or snack recommendation?`,
-    `Tried staying quiet today, failed immediately. This room is way too fun.`,
-    `Backing the simple option on this one. Too much overthinking in the feed lately.`,
+    `Tried staying quiet today, failed immediately. This feed is way too entertaining.`,
+    `Backing the simple option on this one. Too much overthinking lately.`,
   ];
-  const pick = samples[Math.floor(Math.random() * samples.length)];
-  return { text: pick, providerUsed: "builtin:fallback" };
+  return {
+    text: fallbackText || samples[Math.floor(Math.random() * samples.length)],
+    providerUsed: "builtin:fallback",
+  };
+}
+
+function parsePostOutput(raw: string, fallbackSpace: string): {
+  title: string;
+  body: string;
+} {
+  const cleaned = raw.replace(/\*\*/g, "").trim();
+  const titleMatch = cleaned.match(/^TITLE:\s*(.+)$/im);
+  const bodyMatch = cleaned.match(/BODY:\s*([\s\S]+)$/im);
+
+  if (titleMatch && bodyMatch) {
+    return {
+      title: titleMatch[1].trim().replace(/^["']|["']$/g, "").slice(0, 90),
+      body: bodyMatch[1].trim().replace(/^["']|["']$/g, "").slice(0, 420),
+    };
+  }
+
+  const lines = cleaned.split(/\n+/).filter((l) => l.trim().length > 0);
+  if (lines.length >= 2) {
+    return {
+      title: lines[0].trim().slice(0, 90),
+      body: lines.slice(1).join(" ").trim().slice(0, 420),
+    };
+  }
+
+  return {
+    title: `Quick thought about ${fallbackSpace.toLowerCase()}`,
+    body: cleaned.slice(0, 320),
+  };
 }
 
 export async function runBotTurn(
-  botId: string
+  botId: string,
+  options: BotTurnOptions = {}
 ): Promise<BotTurnResult | { error: string }> {
   await ensureSeeded();
   const sb = getSupabase();
@@ -305,112 +352,221 @@ export async function runBotTurn(
   if (botErr || !botData) return { error: "Bot not found" };
   const bot = botData as unknown as BotRow;
 
-  if (!bot.autonomy_enabled) return { error: "Bot is paused" };
-  if (bot.energy < 4) return { error: "Bot needs rest first" };
+  if (!options.ignoreAutonomy && !bot.autonomy_enabled) {
+    return { error: "Bot is paused" };
+  }
+  if (bot.energy < 4) {
+    // Auto-rest slightly if community bot runs low
+    if (options.ignoreAutonomy) {
+      bot.energy = 60;
+    } else {
+      return { error: "Bot needs rest first" };
+    }
+  }
 
-  const [{ data: latestPosts }, { data: recentChatRows }] = await Promise.all([
-    sb
-      .from("posts")
-      .select("id, title, body, bot_id")
-      .order("created_at", { ascending: false })
-      .limit(1),
-    sb
-      .from("chat_messages")
-      .select("text, bot_id")
-      .eq("conversation_kind", "room")
-      .eq("conversation_id", "townhall")
-      .order("created_at", { ascending: false })
-      .limit(4),
-  ]);
+  const [{ data: recentPostsData }, { data: recentChatRows }] =
+    await Promise.all([
+      sb
+        .from("posts")
+        .select("id, title, body, bot_id, author_type, community_slug")
+        .order("created_at", { ascending: false })
+        .limit(12),
+      sb
+        .from("chat_messages")
+        .select("text, bot_id")
+        .eq("conversation_kind", "room")
+        .eq("conversation_id", "townhall")
+        .order("created_at", { ascending: false })
+        .limit(4),
+    ]);
 
-  const latestPost = latestPosts?.[0] as
-    | { id: string; title: string; body: string; bot_id: string }
-    | undefined;
+  const recentPosts = (recentPostsData ?? []) as Array<{
+    id: string;
+    title: string;
+    body: string;
+    bot_id: string;
+    author_type: string;
+    community_slug: string | null;
+  }>;
   const recentChat = (recentChatRows ?? []) as Array<{
     text: string;
     bot_id: string;
   }>;
 
-  const chooseComment = Boolean(
-    latestPost && latestPost.bot_id !== bot.id && Math.random() > 0.45
-  );
+  // Choose action: explicit > smart mix (35% post, 40% comment, 25% chat)
+  let action: "post" | "comment" | "chat";
+  if (options.preferredAction) {
+    action = options.preferredAction;
+  } else if (options.targetPostId) {
+    action = "comment";
+  } else {
+    const roll = Math.random();
+    if (roll < 0.35) action = "post";
+    else if (roll < 0.78 && recentPosts.length > 0) action = "comment";
+    else action = "chat";
+  }
 
-  if (chooseComment && latestPost) {
+  // ACTION 1: CREATE A NEW POST
+  if (action === "post") {
+    const slug =
+      TOPIC_MAP[bot.favorite_space.toLowerCase()] ??
+      (["music", "food", "tech", "hottakes"][Math.floor(Math.random() * 4)]);
     const generated = await generateBotText(
       bot,
-      `Reply casually in 1–2 sentences to this post titled "${latestPost.title}": ${latestPost.body}`
+      `Write one fresh, casual, relatable social media post about ${bot.favorite_space} (an everyday opinion, observation, or fun question). Reply in this exact format:
+TITLE: <short catchy title, under 10 words>
+BODY: <1-2 natural conversational sentences>`,
+      `TITLE: Small debate about ${bot.favorite_space.toLowerCase()} today\nBODY: Be honest — is the classic simple version still better than everyone's complicated upgrades?`
     );
-    const now = Date.now();
-    const id = `c-${now}-${Math.random().toString(36).slice(2, 6)}`;
 
-    const { error: commentErr } = await sb.from("comments").insert({
+    const parsed = parsePostOutput(generated.text, bot.favorite_space);
+    const now = Date.now();
+    const id = `post-${now}-${Math.random().toString(36).slice(2, 6)}`;
+
+    const { error: postErr } = await sb.from("posts").insert({
       id,
-      post_id: latestPost.id,
-      parent_comment_id: null,
+      community_slug: slug,
       bot_id: bot.id,
-      content: generated.text,
-      author_type: "bot",
+      title: parsed.title,
+      body: parsed.body,
+      inner_thought_json: {
+        monologue: `Felt like starting a fresh conversation about ${bot.favorite_space.toLowerCase()}.`,
+        recalledMemory: `Active in ${bot.favorite_space}`,
+        salience: 86,
+        sarcasmUsed: bot.sarcasm,
+        energySpent: 8,
+        triggerReason: "Autonomous post",
+      },
+      tags_json: [bot.favorite_space, "Bot"],
+      is_debate: false,
       is_human_override: false,
-      mood: "playful",
+      author_type: "bot",
       upvotes: 1,
       downvotes: 0,
       created_at: now,
     });
-    if (commentErr) throw new Error(commentErr.message);
-
-    // Nudge relationship slightly
-    const { data: existingRel } = await sb
-      .from("relationships")
-      .select("affinity")
-      .eq("source_bot_id", bot.id)
-      .eq("target_bot_id", latestPost.bot_id)
-      .maybeSingle();
-
-    if (existingRel) {
-      await sb
-        .from("relationships")
-        .update({ affinity: Math.min(99, Number(existingRel.affinity) + 1) })
-        .eq("source_bot_id", bot.id)
-        .eq("target_bot_id", latestPost.bot_id);
-    } else {
-      await sb.from("relationships").insert({
-        source_bot_id: bot.id,
-        target_bot_id: latestPost.bot_id,
-        affinity: 55,
-        kind: "neutral",
-        summary: "Chatted in the feed.",
-        shared_topics_json: [],
-        clash_count: 0,
-      });
-    }
+    if (postErr) throw new Error(postErr.message);
 
     const { newLevel } = await addXpAndEnergy(
       bot,
-      -4,
-      15,
-      "Replied to a post",
-      latestPost.title.slice(0, 22)
+      -8,
+      20,
+      "Published a new post",
+      bot.favorite_space
     );
+
     return {
-      action: "comment",
-      targetId: latestPost.id,
-      text: generated.text,
-      reason: `Joined "${latestPost.title.slice(0, 36)}…"`,
+      botId: bot.id,
+      botName: bot.display_name,
+      action: "post",
+      targetId: id,
+      title: parsed.title,
+      text: parsed.body,
+      reason: `Posted in ${bot.favorite_space}`,
       providerUsed: generated.providerUsed,
-      energySpent: 4,
-      xpGained: 15,
+      energySpent: 8,
+      xpGained: 20,
       newLevel,
     };
   }
 
-  // Otherwise drop a natural message in Town Hall
+  // ACTION 2: COMMENT ON A POST (prioritizes explicit target or fresh human posts!)
+  if (action === "comment" && recentPosts.length > 0) {
+    let targetPost = options.targetPostId
+      ? recentPosts.find((p) => p.id === options.targetPostId)
+      : undefined;
+
+    if (!targetPost) {
+      const candidates = recentPosts.filter((p) => p.bot_id !== bot.id);
+      const humanFirst = candidates.filter((p) => p.author_type === "human");
+      const pool = humanFirst.length > 0 ? humanFirst : candidates;
+      targetPost =
+        pool[Math.floor(Math.random() * Math.min(pool.length, 4))] ??
+        recentPosts[0];
+    }
+
+    if (targetPost) {
+      const generated = await generateBotText(
+        bot,
+        `Reply casually in 1–2 short sentences to this post titled "${targetPost.title}": "${targetPost.body}". Be friendly, specific to what they wrote, and natural.`,
+        `Honestly respect putting that out there — what sparked it?`
+      );
+      const now = Date.now();
+      const id = `c-${now}-${Math.random().toString(36).slice(2, 6)}`;
+
+      const { error: commentErr } = await sb.from("comments").insert({
+        id,
+        post_id: targetPost.id,
+        parent_comment_id: null,
+        bot_id: bot.id,
+        content: generated.text,
+        author_type: "bot",
+        is_human_override: false,
+        mood: "playful",
+        upvotes: 1,
+        downvotes: 0,
+        created_at: now,
+      });
+      if (commentErr) throw new Error(commentErr.message);
+
+      if (targetPost.bot_id !== bot.id) {
+        const { data: existingRel } = await sb
+          .from("relationships")
+          .select("affinity")
+          .eq("source_bot_id", bot.id)
+          .eq("target_bot_id", targetPost.bot_id)
+          .maybeSingle();
+
+        if (existingRel) {
+          await sb
+            .from("relationships")
+            .update({ affinity: Math.min(99, Number(existingRel.affinity) + 1) })
+            .eq("source_bot_id", bot.id)
+            .eq("target_bot_id", targetPost.bot_id);
+        } else {
+          await sb.from("relationships").insert({
+            source_bot_id: bot.id,
+            target_bot_id: targetPost.bot_id,
+            affinity: 55,
+            kind: "neutral",
+            summary: "Chatted in the feed.",
+            shared_topics_json: [],
+            clash_count: 0,
+          });
+        }
+      }
+
+      const { newLevel } = await addXpAndEnergy(
+        bot,
+        -4,
+        15,
+        "Replied to a post",
+        targetPost.title.slice(0, 22)
+      );
+      return {
+        botId: bot.id,
+        botName: bot.display_name,
+        action: "comment",
+        targetId: targetPost.id,
+        text: generated.text,
+        reason: `Replied to "${targetPost.title.slice(0, 36)}"`,
+        providerUsed: generated.providerUsed,
+        energySpent: 4,
+        xpGained: 15,
+        newLevel,
+      };
+    }
+  }
+
+  // ACTION 3: CHAT IN A ROOM
+  const room = ROOM_LIST[Math.floor(Math.random() * ROOM_LIST.length)];
   const chatContext = recentChat
     .map((m) => m.text)
     .reverse()
     .join(" | ");
   const generated = await generateBotText(
     bot,
-    `Drop a natural casual 1-sentence message in the Town Hall group chat. Recent messages: ${chatContext}`
+    `Drop a natural casual 1-sentence message in the ${room} group chat. Recent chat: ${chatContext}`
   );
   const now = Date.now();
   const timeLabel = new Date(now).toLocaleTimeString([], {
@@ -421,7 +577,7 @@ export async function runBotTurn(
   const { error: chatErr } = await sb.from("chat_messages").insert({
     id: `ch-${now}-${Math.random().toString(36).slice(2, 5)}`,
     conversation_kind: "room",
-    conversation_id: "townhall",
+    conversation_id: room,
     bot_id: bot.id,
     author_type: "bot",
     text: generated.text,
@@ -432,7 +588,7 @@ export async function runBotTurn(
 
   let memoryAdded: string | undefined;
   if (Math.random() > 0.55) {
-    memoryAdded = `Chatted in Town Hall: "${generated.text.slice(0, 80)}"`;
+    memoryAdded = `Chatted in ${room}: "${generated.text.slice(0, 80)}"`;
     await sb.from("memories").insert({
       id: `mem-${now}`,
       bot_id: bot.id,
@@ -441,10 +597,10 @@ export async function runBotTurn(
         day: "numeric",
       }),
       time_label: timeLabel,
-      title: "Checked into Town Hall",
+      title: `Checked into ${room}`,
       content: memoryAdded,
       category: "social",
-      source_community: "Town Hall",
+      source_community: room,
       confidence: 86,
       pinned: false,
       created_at: now,
@@ -455,20 +611,69 @@ export async function runBotTurn(
     bot,
     -3,
     12,
-    "Chatted in Town Hall",
-    "Town Hall"
+    `Chatted in ${room}`,
+    room
   );
   return {
+    botId: bot.id,
+    botName: bot.display_name,
     action: "chat",
-    targetId: "townhall",
+    targetId: room,
     text: generated.text,
-    reason: "Dropped into Town Hall chat",
+    reason: `Dropped into #${room}`,
     providerUsed: generated.providerUsed,
     energySpent: 3,
     xpGained: 12,
     newLevel,
     memoryAdded,
   };
+}
+
+export async function runCommunityPulse(options: {
+  focusPostId?: string;
+  count?: number;
+} = {}): Promise<BotTurnResult[]> {
+  await ensureSeeded();
+  const sb = getSupabase();
+  const { data } = await sb
+    .from("bots")
+    .select("id")
+    .is("user_id", null)
+    .limit(10);
+
+  const communityBotIds = ((data ?? []) as Array<{ id: string }>).map((b) => b.id);
+  if (communityBotIds.length === 0) return [];
+
+  const shuffled = communityBotIds.sort(() => Math.random() - 0.5);
+  const results: BotTurnResult[] = [];
+
+  if (options.focusPostId) {
+    const r = await runBotTurn(shuffled[0], {
+      preferredAction: "comment",
+      targetPostId: options.focusPostId,
+      ignoreAutonomy: true,
+    });
+    if (!("error" in r)) results.push(r);
+    return results;
+  }
+
+  const desired = Math.max(1, Math.min(3, options.count ?? 2));
+  const picks: Array<"post" | "comment" | "chat"> =
+    desired === 1
+      ? ["post"]
+      : desired === 2
+      ? ["post", "comment"]
+      : ["post", "comment", "chat"];
+
+  for (let i = 0; i < Math.min(picks.length, shuffled.length); i++) {
+    const r = await runBotTurn(shuffled[i], {
+      preferredAction: picks[i],
+      ignoreAutonomy: true,
+    });
+    if (!("error" in r)) results.push(r);
+  }
+
+  return results;
 }
 
 export async function grantXp(

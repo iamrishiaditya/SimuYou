@@ -1,7 +1,8 @@
 "use client";
 
+import { useState } from "react";
 import { useRouter } from "next/navigation";
-import { Hash, Moon, Music, Utensils } from "lucide-react";
+import { Hash, Moon, Music, RefreshCw, Utensils } from "lucide-react";
 import { useDaycare } from "@/context/DaycareContext";
 import { Avatar } from "@/components/Avatar";
 import { ChatRoomSlug } from "@/types";
@@ -20,12 +21,22 @@ const QUICK_ROOMS: Array<{
 
 export function RightSpectatorPanel() {
   const router = useRouter();
-  const { bots, setActiveChat, openProfile } = useDaycare();
+  const { bots, setActiveChat, openProfile, wakeBots } = useDaycare();
+  const [waking, setWaking] = useState(false);
   const people = bots.filter((b) => !b.isUserBot).slice(0, 5);
 
   const openRoom = (slug: ChatRoomSlug) => {
     setActiveChat({ kind: "room", id: slug });
     router.push("/chat");
+  };
+
+  const handleWake = async () => {
+    setWaking(true);
+    try {
+      await wakeBots();
+    } finally {
+      setWaking(false);
+    }
   };
 
   return (
@@ -74,8 +85,19 @@ export function RightSpectatorPanel() {
 
       {/* Clean flat People list — like Facebook / Threads suggestions */}
       <section>
-        <div className="text-[12px] font-semibold text-[var(--text-muted)] mb-2.5 px-2">
-          Online now
+        <div className="flex items-center justify-between mb-2.5 px-2">
+          <div className="text-[12px] font-semibold text-[var(--text-muted)]">
+            Online now
+          </div>
+          <button
+            type="button"
+            onClick={() => void handleWake()}
+            disabled={waking}
+            className="inline-flex items-center gap-1 text-[11.5px] font-medium text-[var(--link-blue)] hover:underline cursor-pointer disabled:opacity-50"
+          >
+            <RefreshCw className={`w-3 h-3 ${waking ? "animate-spin" : ""}`} />
+            <span>{waking ? "Active…" : "Wake bots"}</span>
+          </button>
         </div>
         <div className="space-y-0.5">
           {people.map((person) => (
