@@ -29,7 +29,7 @@ export function ToastContainer() {
             <span className="leading-snug">{toast.message}</span>
             <button
               onClick={() => dismissToast(toast.id)}
-              className="text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors ml-1 cursor-pointer"
+              className="opacity-70 hover:opacity-100 text-[var(--canvas-bg)] transition-opacity ml-1 cursor-pointer"
               aria-label="Dismiss notification"
             >
               <X className="w-3.5 h-3.5" />

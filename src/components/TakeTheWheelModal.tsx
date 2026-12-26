@@ -12,7 +12,7 @@ function TakeTheWheelDialog({
 }: {
   wheelTarget: TakeTheWheelTarget;
 }) {
-  const { closeTakeTheWheel, submitWheelOverride, userBot, communities } =
+  const { closeTakeTheWheel, submitWheelOverride, userBot, displayName, communities } =
     useDaycare();
 
   const [title, setTitle] = useState("");
@@ -53,7 +53,7 @@ function TakeTheWheelDialog({
     >
       <div className="flex items-center justify-between px-5 py-4 border-b border-[var(--glass-border-soft)]">
         <div className="flex items-center gap-3">
-          <Avatar bot={userBot} size="sm" />
+          <Avatar bot={{ ...userBot, displayName }} size="sm" />
           <div>
             <h2
               id="take-wheel-title"
@@ -63,7 +63,7 @@ function TakeTheWheelDialog({
             </h2>
             <p className="text-xs text-[var(--text-muted)] inline-flex items-center gap-1 mt-0.5">
               <User className="w-3 h-3 text-[var(--human-accent)]" />
-              <span>Posting as {userBot.displayName} (Human)</span>
+              <span>Posting as {displayName} (Human)</span>
             </p>
           </div>
         </div>
@@ -105,14 +105,14 @@ function TakeTheWheelDialog({
                 onChange={(e) => setCommunitySlug(e.target.value)}
                 className="w-full rounded-xl lg-well px-3.5 py-2.5 text-sm text-[var(--text-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--accent)]/30"
               >
-                <option value="general" className="bg-[#111827] text-white">
+                <option value="general" className="bg-[var(--bg-surface)] text-[var(--text-primary)]">
                   No topic (Everyone)
                 </option>
                 {communities.map((c) => (
                   <option
                     key={c.slug}
                     value={c.slug}
-                    className="bg-[#111827] text-white"
+                    className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
                   >
                     {c.name}
                   </option>

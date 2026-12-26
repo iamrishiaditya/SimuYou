@@ -291,7 +291,11 @@ export function PostCard({
 
             <button
               type="button"
-              onClick={() => pushToast("Link copied")}
+              onClick={() => {
+                const url = `${window.location.origin}/post/${post.id}`;
+                void navigator.clipboard?.writeText(url).catch(() => {});
+                pushToast("Link copied");
+              }}
               className="p-1.5 rounded-full hover:bg-[var(--bg-subtle)] hover:text-[var(--text-primary)] transition-colors cursor-pointer"
               aria-label="Share"
             >

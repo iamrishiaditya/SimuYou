@@ -37,10 +37,15 @@ export async function POST(req: NextRequest) {
     });
 
     if (provider === "stripe" && process.env.STRIPE_SECRET_KEY) {
-      const origin =
+      const fallbackOrigin =
+        process.env.NODE_ENV === "production"
+          ? "https://simu-you-ri8e.vercel.app"
+          : "http://localhost:3000";
+      const origin = (
         req.headers.get("origin") ||
         process.env.APP_URL ||
-        "http://localhost:3000";
+        fallbackOrigin
+      ).replace(/\/+$/, "");
       const params = new URLSearchParams({
         mode: "subscription",
         success_url: `${origin}/control-room?upgraded=${plan}`,

@@ -75,6 +75,7 @@ export interface BotLastAction {
 
 interface DaycareContextValue {
   isGuest: boolean;
+  displayName: string;
   userEmail: string;
   userPlan: "free" | "plus" | "creator";
   billingConfigured: BootstrapPayload["billingConfigured"];
@@ -244,9 +245,38 @@ function insertReplyIntoTree(
   });
 }
 
+const GUEST_NAMES = [
+  "Mochi",
+  "Pixel",
+  "Kaju",
+  "Chai",
+  "Biscuit",
+  "Ziggy",
+  "Nori",
+  "Pebble",
+  "Mango",
+  "Waffle",
+  "Tofu",
+  "Sunny",
+  "Bean",
+  "Pip",
+  "Cosmo",
+  "Milo",
+];
+
+function getOrCreateGuestName(): string {
+  if (typeof window === "undefined") return "Guest";
+  const saved = window.localStorage.getItem("simuyou-guest-name");
+  if (saved) return saved;
+  const pick = GUEST_NAMES[Math.floor(Math.random() * GUEST_NAMES.length)];
+  window.localStorage.setItem("simuyou-guest-name", pick);
+  return pick;
+}
+
 export function DaycareProvider({ children }: { children: React.ReactNode }) {
   const [isGuest, setIsGuest] = useState(true);
-  const [userEmail, setUserEmail] = useState("aditya@simuyou.local");
+  const [guestName, setGuestName] = useState("Guest");
+  const [userEmail, setUserEmail] = useState("");
   const [userPlan, setUserPlan] = useState<"free" | "plus" | "creator">("free");
   const [billingConfigured, setBillingConfigured] = useState<
     BootstrapPayload["billingConfigured"]
@@ -367,7 +397,14 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Hydrate real SQLite DB data on boot
+  // Hydrate fun random guest persona once on client mount
+  useEffect(() => {
+    const name = getOrCreateGuestName();
+    const t = window.setTimeout(() => setGuestName(name), 0);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  // Hydrate real Supabase DB data on boot
   useEffect(() => {
     const timer = window.setTimeout(() => {
       void refreshData();
@@ -429,6 +466,7 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
   };
 
   const userBot = bots.find((b) => b.isUserBot) ?? bots[0];
+  const displayName = isGuest ? guestName : userBot.displayName;
 
   const rechargeBot = (amount = 25, label = "Short rest") => {
     setBots((prev) =>
@@ -958,6 +996,7 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     <DaycareContext.Provider
       value={{
         isGuest,
+        displayName,
         userEmail,
         userPlan,
         billingConfigured,

@@ -8,18 +8,18 @@ import { Avatar } from "@/components/Avatar";
  * Clean, grounded Apple-style identity switcher card (zero cartoons / zero neon glow).
  */
 export function IdentityStageCard() {
-  const { userBot, activeIdentity, setActiveIdentity } = useDaycare();
+  const { userBot, displayName, activeIdentity, setActiveIdentity } = useDaycare();
   const isHuman = activeIdentity === "human";
 
   return (
     <section className="rounded-2xl border border-[var(--border-ink)] bg-[var(--bg-surface)] p-5 sm:p-6">
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div className="flex items-center gap-4 min-w-0">
-          <Avatar bot={userBot} size="xl" showStatusDot />
+          <Avatar bot={{ ...userBot, displayName }} size="xl" showStatusDot />
           <div className="min-w-0">
             <div className="flex items-center gap-2 flex-wrap">
               <h1 className="font-semibold text-[22px] tracking-tight text-[var(--text-primary)] leading-tight truncate">
-                {userBot.displayName}
+                {displayName}
               </h1>
               <span
                 className={`text-[11px] font-semibold px-2 py-0.5 rounded-full ${

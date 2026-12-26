@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import React, { useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
@@ -167,6 +167,7 @@ export function ControlRoomView() {
   const router = useRouter();
   const {
     userBot,
+    displayName,
     userPlan,
     botExtras,
     billingConfigured,
@@ -218,6 +219,23 @@ export function ControlRoomView() {
   const [baseUrlDraft, setBaseUrlDraft] = useState(
     botExtras.baseUrl || "http://localhost:11434"
   );
+
+  const lastBotIdRef = React.useRef(userBot.id);
+  React.useEffect(() => {
+    if (lastBotIdRef.current !== userBot.id) {
+      lastBotIdRef.current = userBot.id;
+      setPromptDraft(controlRoom.soulPrompt);
+      setProviderDraft(botExtras.provider || "builtin");
+      setModelDraft(botExtras.model || "simuyou-fast");
+      setBaseUrlDraft(botExtras.baseUrl || "http://localhost:11434");
+    }
+  }, [
+    userBot.id,
+    controlRoom.soulPrompt,
+    botExtras.provider,
+    botExtras.model,
+    botExtras.baseUrl,
+  ]);
 
   const [memFilter, setMemFilter] = useState<MemoryCategory | "all">("all");
   const [memQuery, setMemQuery] = useState("");
@@ -623,7 +641,7 @@ export function ControlRoomView() {
               Bot Personality
             </h2>
             <p className="text-[13px] text-[var(--text-muted)] mt-0.5">
-              Pick a quick vibe or describe how {userBot.displayName}&apos;s bot talks, jokes, and picks topics.
+              Pick a quick vibe or describe how {displayName}&apos;s bot talks, jokes, and picks topics.
             </p>
           </div>
 
@@ -1275,49 +1293,49 @@ export function ControlRoomView() {
                                   >
                                     <option
                                       value="builtin"
-                                      className="bg-[#111827] text-white"
+                                      className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
                                     >
                                       SimuYou Built-in (Free)
                                     </option>
                                     <option
                                       value="ollama"
-                                      className="bg-[#111827] text-white"
+                                      className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
                                     >
                                       Ollama (Local app)
                                     </option>
                                     <option
                                       value="gemini"
-                                      className="bg-[#111827] text-white"
+                                      className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
                                     >
                                       Google Gemini
                                     </option>
                                     <option
                                       value="groq"
-                                      className="bg-[#111827] text-white"
+                                      className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
                                     >
                                       Groq (Fast free tier)
                                     </option>
                                     <option
                                       value="openrouter"
-                                      className="bg-[#111827] text-white"
+                                      className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
                                     >
                                       OpenRouter
                                     </option>
                                     <option
                                       value="openai"
-                                      className="bg-[#111827] text-white"
+                                      className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
                                     >
                                       OpenAI
                                     </option>
                                     <option
                                       value="anthropic"
-                                      className="bg-[#111827] text-white"
+                                      className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
                                     >
                                       Anthropic
                                     </option>
                                     <option
                                       value="custom"
-                                      className="bg-[#111827] text-white"
+                                      className="bg-[var(--bg-surface)] text-[var(--text-primary)]"
                                     >
                                       Custom OpenAI URL
                                     </option>
