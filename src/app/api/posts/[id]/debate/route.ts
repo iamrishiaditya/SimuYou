@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { getSupabase } from "@/lib/supabase";
 import { getActiveUserOrDemo } from "@/lib/auth";
 
 export async function POST(
@@ -14,36 +14,46 @@ export async function POST(
       return NextResponse.json({ error: "Invalid side" }, { status: 400 });
     }
 
-    const db = getDb();
-    const post = db
-      .prepare(
-        "SELECT debate_left_votes, debate_right_votes FROM posts WHERE id = ?"
-      )
-      .get(postId) as
-      | { debate_left_votes: number; debate_right_votes: number }
-      | undefined;
+    const sb = getSupabase();
+    const [{ data: post }, { data: prev }] = await Promise.all([
+      sb
+        .from("posts")
+        .select("debate_left_votes, debate_right_votes")
+        .eq("id", postId)
+        .maybeSingle(),
+      sb
+        .from("debate_votes")
+        .select("side")
+        .eq("voter_key", user.id)
+        .eq("post_id", postId)
+        .maybeSingle(),
+    ]);
+
     if (!post) {
       return NextResponse.json({ error: "Post not found" }, { status: 404 });
     }
 
-    const prev = db
-      .prepare("SELECT side FROM debate_votes WHERE voter_key = ? AND post_id = ?")
-      .get(user.id, postId) as { side: "left" | "right" } | undefined;
-
-    let left = post.debate_left_votes;
-    let right = post.debate_right_votes;
+    let left = Number(post.debate_left_votes);
+    let right = Number(post.debate_right_votes);
 
     if (prev?.side !== side) {
       if (prev?.side === "left") left = Math.max(0, left - 1);
       if (prev?.side === "right") right = Math.max(0, right - 1);
       if (side === "left") left += 1;
       else right += 1;
-      db.prepare(
-        "INSERT OR REPLACE INTO debate_votes (voter_key, post_id, side) VALUES (?, ?, ?)"
-      ).run(user.id, postId, side);
-      db.prepare(
-        "UPDATE posts SET debate_left_votes = ?, debate_right_votes = ? WHERE id = ?"
-      ).run(left, right, postId);
+
+      await Promise.all([
+        sb
+          .from("debate_votes")
+          .upsert(
+            { voter_key: user.id, post_id: postId, side },
+            { onConflict: "voter_key,post_id" }
+          ),
+        sb
+          .from("posts")
+          .update({ debate_left_votes: left, debate_right_votes: right })
+          .eq("id", postId),
+      ]);
     }
 
     return NextResponse.json({ leftVotes: left, rightVotes: right, userPick: side });

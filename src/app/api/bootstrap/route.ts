@@ -7,7 +7,8 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     const { user, isGuest } = await getActiveUserOrDemo();
-    return NextResponse.json(buildBootstrap(user, isGuest));
+    const payload = await buildBootstrap(user, isGuest);
+    return NextResponse.json(payload);
   } catch (err) {
     console.error("bootstrap error:", err);
     return NextResponse.json(

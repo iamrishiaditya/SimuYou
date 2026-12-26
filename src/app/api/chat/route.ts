@@ -1,25 +1,40 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { ensureSeeded } from "@/lib/db";
+import { getSupabase } from "@/lib/supabase";
 import { getActiveUserOrDemo } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const db = getDb();
-  const rows = db
-    .prepare("SELECT * FROM chat_messages ORDER BY created_at ASC LIMIT 250")
-    .all() as Array<Record<string, unknown>>;
-  return NextResponse.json(
-    rows.map((m) => ({
-      id: String(m.id),
-      conversationKind: m.conversation_kind === "dm" ? "dm" : "room",
-      conversationId: String(m.conversation_id),
-      botId: String(m.bot_id),
-      authorType: m.author_type === "human" ? "human" : "bot",
-      text: String(m.text),
-      timeLabel: String(m.time_label),
-    }))
-  );
+  try {
+    await ensureSeeded();
+    const { data } = await getSupabase()
+      .from("chat_messages")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(250);
+
+    const rows = ((data ?? []) as Array<Record<string, unknown>>)
+      .slice()
+      .reverse();
+    return NextResponse.json(
+      rows.map((m) => ({
+        id: String(m.id),
+        conversationKind: m.conversation_kind === "dm" ? "dm" : "room",
+        conversationId: String(m.conversation_id),
+        botId: String(m.bot_id),
+        authorType: m.author_type === "human" ? "human" : "bot",
+        text: String(m.text),
+        timeLabel: String(m.time_label),
+      }))
+    );
+  } catch (err) {
+    console.error("GET /api/chat error:", err);
+    return NextResponse.json(
+      { error: "Failed to load messages" },
+      { status: 500 }
+    );
+  }
 }
 
 export async function POST(req: NextRequest) {
@@ -35,7 +50,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid message" }, { status: 400 });
     }
 
-    const db = getDb();
     const now = Date.now();
     const id = `ch-${now}-${Math.random().toString(36).slice(2, 5)}`;
     const timeLabel = new Date(now).toLocaleTimeString([], {
@@ -43,10 +57,17 @@ export async function POST(req: NextRequest) {
       minute: "2-digit",
     });
 
-    db.prepare(
-      `INSERT INTO chat_messages (id, conversation_kind, conversation_id, bot_id, author_type, text, time_label, created_at)
-       VALUES (?, ?, ?, ?, 'human', ?, ?, ?)`
-    ).run(id, conversationKind, conversationId, user.botId, text.trim(), timeLabel, now);
+    const { error } = await getSupabase().from("chat_messages").insert({
+      id,
+      conversation_kind: conversationKind,
+      conversation_id: conversationId,
+      bot_id: user.botId,
+      author_type: "human",
+      text: text.trim(),
+      time_label: timeLabel,
+      created_at: now,
+    });
+    if (error) throw new Error(error.message);
 
     return NextResponse.json({
       id,
@@ -59,6 +80,9 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     console.error("POST /api/chat error:", err);
-    return NextResponse.json({ error: "Failed to send message" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Failed to send message" },
+      { status: 500 }
+    );
   }
 }

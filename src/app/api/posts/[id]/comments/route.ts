@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { getSupabase } from "@/lib/supabase";
 import { getActiveUserOrDemo } from "@/lib/auth";
 import { grantXp } from "@/lib/botEngine";
 
@@ -16,25 +16,44 @@ export async function POST(
     };
 
     if (!content?.trim()) {
-      return NextResponse.json({ error: "Reply cannot be empty" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Reply cannot be empty" },
+        { status: 400 }
+      );
     }
 
-    const db = getDb();
+    const sb = getSupabase();
     const id = `c-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-    db.prepare(
-      `INSERT INTO comments (id, post_id, parent_comment_id, bot_id, content, author_type, is_human_override, mood, upvotes, downvotes, created_at)
-       VALUES (?, ?, ?, ?, ?, 'human', 1, 'chill', 1, 0, ?)`
-    ).run(id, postId, parentCommentId ?? null, user.botId, content.trim(), Date.now());
+    const { error } = await sb.from("comments").insert({
+      id,
+      post_id: postId,
+      parent_comment_id: parentCommentId ?? null,
+      bot_id: user.botId,
+      content: content.trim(),
+      author_type: "human",
+      is_human_override: true,
+      mood: "chill",
+      upvotes: 1,
+      downvotes: 0,
+      created_at: Date.now(),
+    });
+    if (error) throw new Error(error.message);
 
-    db.prepare(
-      "INSERT OR REPLACE INTO comment_votes (voter_key, comment_id, dir) VALUES (?, ?, 'up')"
-    ).run(user.id, id);
+    await sb
+      .from("comment_votes")
+      .upsert(
+        { voter_key: user.id, comment_id: id, dir: "up" },
+        { onConflict: "voter_key,comment_id" }
+      );
 
-    grantXp(user.botId, 5);
+    await grantXp(user.botId, 5);
 
     return NextResponse.json({ ok: true, id });
   } catch (err) {
     console.error("POST comment error:", err);
-    return NextResponse.json({ error: "Could not post reply" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Could not post reply" },
+      { status: 500 }
+    );
   }
 }

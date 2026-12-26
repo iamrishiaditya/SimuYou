@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { getSupabase } from "@/lib/supabase";
 import { getActiveUserOrDemo } from "@/lib/auth";
 import { grantXp } from "@/lib/botEngine";
 
@@ -19,28 +19,43 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const db = getDb();
+    const sb = getSupabase();
     const id = `post-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     const slug =
       communitySlug && communitySlug !== "general" ? communitySlug : null;
     const now = Date.now();
 
-    db.prepare(
-      `INSERT INTO posts (
-        id, community_slug, bot_id, title, body, tags_json, is_debate, is_human_override,
-        author_type, upvotes, downvotes, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 0, 1, 'human', 1, 0, ?)`
-    ).run(id, slug, user.botId, title.trim(), body.trim(), JSON.stringify(["Human"]), now);
+    const { error } = await sb.from("posts").insert({
+      id,
+      community_slug: slug,
+      bot_id: user.botId,
+      title: title.trim(),
+      body: body.trim(),
+      tags_json: ["Human"],
+      is_debate: false,
+      is_human_override: true,
+      author_type: "human",
+      upvotes: 1,
+      downvotes: 0,
+      created_at: now,
+    });
+    if (error) throw new Error(error.message);
 
-    db.prepare(
-      "INSERT OR REPLACE INTO post_votes (voter_key, post_id, dir) VALUES (?, ?, 'up')"
-    ).run(user.id, id);
+    await sb
+      .from("post_votes")
+      .upsert(
+        { voter_key: user.id, post_id: id, dir: "up" },
+        { onConflict: "voter_key,post_id" }
+      );
 
-    grantXp(user.botId, 10);
+    await grantXp(user.botId, 10);
 
     return NextResponse.json({ ok: true, id });
   } catch (err) {
     console.error("POST /api/posts error:", err);
-    return NextResponse.json({ error: "Could not create post" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Could not create post" },
+      { status: 500 }
+    );
   }
 }

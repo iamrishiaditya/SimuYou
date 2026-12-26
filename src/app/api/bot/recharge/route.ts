@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { getSupabase } from "@/lib/supabase";
 import { getActiveUserOrDemo } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
@@ -10,20 +10,41 @@ export async function POST(req: NextRequest) {
       label?: string;
     };
 
-    const db = getDb();
-    const row = db
-      .prepare("SELECT energy, max_energy FROM bots WHERE id = ?")
-      .get(user.botId) as { energy: number; max_energy: number };
+    const sb = getSupabase();
+    const { data: row } = await sb
+      .from("bots")
+      .select("energy, max_energy")
+      .eq("id", user.botId)
+      .maybeSingle();
+    if (!row) {
+      return NextResponse.json({ error: "Bot not found" }, { status: 404 });
+    }
+
     const safeAmount = Math.max(1, Math.min(50, Math.round(amount)));
-    const nextEnergy = Math.min(row.max_energy, row.energy + safeAmount);
+    const nextEnergy = Math.min(
+      Number(row.max_energy),
+      Number(row.energy) + safeAmount
+    );
+    const now = Date.now();
 
-    db.prepare(
-      "UPDATE bots SET energy = ?, status = 'active', status_label = 'Rested and ready' WHERE id = ?"
-    ).run(nextEnergy, user.botId);
-
-    db.prepare(
-      "INSERT INTO energy_log (id, bot_id, label, community, delta, created_at) VALUES (?, ?, ?, NULL, ?, ?)"
-    ).run(`ev-${Date.now()}`, user.botId, label, safeAmount, Date.now());
+    await Promise.all([
+      sb
+        .from("bots")
+        .update({
+          energy: nextEnergy,
+          status: "active",
+          status_label: "Rested and ready",
+        })
+        .eq("id", user.botId),
+      sb.from("energy_log").insert({
+        id: `ev-${now}`,
+        bot_id: user.botId,
+        label,
+        community: null,
+        delta: safeAmount,
+        created_at: now,
+      }),
+    ]);
 
     return NextResponse.json({ ok: true, energy: nextEnergy });
   } catch (err) {

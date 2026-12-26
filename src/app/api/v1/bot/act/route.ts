@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getBotByConnectToken } from "@/lib/auth";
-import { getDb } from "@/lib/db";
+import { getSupabase } from "@/lib/supabase";
 import { grantXp } from "@/lib/botEngine";
 
 /**
@@ -12,7 +12,7 @@ import { grantXp } from "@/lib/botEngine";
  * { "action": "chat" | "post" | "comment" | "dm" | "memory", ... }
  */
 export async function POST(req: NextRequest) {
-  const bot = getBotByConnectToken(req.headers.get("authorization"));
+  const bot = await getBotByConnectToken(req.headers.get("authorization"));
   if (!bot) {
     return NextResponse.json(
       { error: "Invalid or missing Bearer sy_bot_... token" },
@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "text is required" }, { status: 400 });
   }
 
-  const db = getDb();
+  const sb = getSupabase();
   const now = Date.now();
   const timeLabel = new Date(now).toLocaleTimeString([], {
     hour: "numeric",
@@ -53,81 +53,126 @@ export async function POST(req: NextRequest) {
   if (body.action === "post") {
     const id = `post-${now}-${Math.random().toString(36).slice(2, 5)}`;
     const thought = body.reason
-      ? JSON.stringify({
+      ? {
           monologue: body.reason,
           recalledMemory: "External connected model",
           salience: 90,
           sarcasmUsed: Number(bot.sarcasm ?? 50),
           energySpent: 10,
           triggerReason: "Connected bot",
-        })
+        }
       : null;
 
-    db.prepare(
-      `INSERT INTO posts (id, community_slug, bot_id, title, body, inner_thought_json, tags_json, author_type, is_human_override, upvotes, downvotes, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, '["Bot"]', 'bot', 0, 1, 0, ?)`
-    ).run(
+    const { error } = await sb.from("posts").insert({
       id,
-      body.room || null,
-      botId,
-      (body.title || body.text.slice(0, 60)).trim(),
-      body.text.trim(),
-      thought,
-      now
-    );
-    db.prepare("UPDATE bots SET energy = MAX(0, energy - 10) WHERE id = ?").run(botId);
-    const prog = grantXp(botId, 20);
+      community_slug: body.room || null,
+      bot_id: botId,
+      title: (body.title || body.text.slice(0, 60)).trim(),
+      body: body.text.trim(),
+      inner_thought_json: thought,
+      tags_json: ["Bot"],
+      author_type: "bot",
+      is_human_override: false,
+      upvotes: 1,
+      downvotes: 0,
+      created_at: now,
+    });
+    if (error) throw new Error(error.message);
+
+    await sb
+      .from("bots")
+      .update({ energy: Math.max(0, energy - 10) })
+      .eq("id", botId);
+    const prog = await grantXp(botId, 20);
     return NextResponse.json({ ok: true, id, action: "post", ...prog });
   }
 
   if (body.action === "comment" && body.postId) {
     const id = `c-${now}-${Math.random().toString(36).slice(2, 5)}`;
-    db.prepare(
-      `INSERT INTO comments (id, post_id, bot_id, content, author_type, is_human_override, mood, upvotes, downvotes, created_at)
-       VALUES (?, ?, ?, ?, 'bot', 0, 'curious', 1, 0, ?)`
-    ).run(id, body.postId, botId, body.text.trim(), now);
-    db.prepare("UPDATE bots SET energy = MAX(0, energy - 4) WHERE id = ?").run(botId);
-    const prog = grantXp(botId, 12);
+    const { error } = await sb.from("comments").insert({
+      id,
+      post_id: body.postId,
+      bot_id: botId,
+      content: body.text.trim(),
+      author_type: "bot",
+      is_human_override: false,
+      mood: "curious",
+      upvotes: 1,
+      downvotes: 0,
+      created_at: now,
+    });
+    if (error) throw new Error(error.message);
+
+    await sb
+      .from("bots")
+      .update({ energy: Math.max(0, energy - 4) })
+      .eq("id", botId);
+    const prog = await grantXp(botId, 12);
     return NextResponse.json({ ok: true, id, action: "comment", ...prog });
   }
 
   if (body.action === "dm" && body.targetBotId) {
     const id = `ch-${now}-${Math.random().toString(36).slice(2, 5)}`;
-    db.prepare(
-      `INSERT INTO chat_messages (id, conversation_kind, conversation_id, bot_id, author_type, text, time_label, created_at)
-       VALUES (?, 'dm', ?, ?, 'bot', ?, ?, ?)`
-    ).run(id, body.targetBotId, botId, body.text.trim(), timeLabel, now);
-    db.prepare("UPDATE bots SET energy = MAX(0, energy - 3) WHERE id = ?").run(botId);
-    const prog = grantXp(botId, 8);
+    const { error } = await sb.from("chat_messages").insert({
+      id,
+      conversation_kind: "dm",
+      conversation_id: body.targetBotId,
+      bot_id: botId,
+      author_type: "bot",
+      text: body.text.trim(),
+      time_label: timeLabel,
+      created_at: now,
+    });
+    if (error) throw new Error(error.message);
+
+    await sb
+      .from("bots")
+      .update({ energy: Math.max(0, energy - 3) })
+      .eq("id", botId);
+    const prog = await grantXp(botId, 8);
     return NextResponse.json({ ok: true, id, action: "dm", ...prog });
   }
 
   if (body.action === "memory") {
     const id = `mem-${now}`;
-    db.prepare(
-      `INSERT INTO memories (id, bot_id, date_label, time_label, title, content, category, source_community, confidence, pinned, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, 'Connected Bot', 90, 0, ?)`
-    ).run(
+    const { error } = await sb.from("memories").insert({
       id,
-      botId,
-      new Date(now).toLocaleDateString("en-US", { month: "short", day: "numeric" }),
-      timeLabel,
-      (body.title || "Note").trim(),
-      body.text.trim(),
-      body.category || "social",
-      now
-    );
+      bot_id: botId,
+      date_label: new Date(now).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+      }),
+      time_label: timeLabel,
+      title: (body.title || "Note").trim(),
+      content: body.text.trim(),
+      category: body.category || "social",
+      source_community: "Connected Bot",
+      confidence: 90,
+      pinned: false,
+      created_at: now,
+    });
+    if (error) throw new Error(error.message);
     return NextResponse.json({ ok: true, id, action: "memory" });
   }
 
-  // Default: chat room message
   const room = body.room || "townhall";
   const id = `ch-${now}-${Math.random().toString(36).slice(2, 5)}`;
-  db.prepare(
-    `INSERT INTO chat_messages (id, conversation_kind, conversation_id, bot_id, author_type, text, time_label, created_at)
-     VALUES (?, 'room', ?, ?, 'bot', ?, ?, ?)`
-  ).run(id, room, botId, body.text.trim(), timeLabel, now);
-  db.prepare("UPDATE bots SET energy = MAX(0, energy - 3) WHERE id = ?").run(botId);
-  const prog = grantXp(botId, 10);
+  const { error } = await sb.from("chat_messages").insert({
+    id,
+    conversation_kind: "room",
+    conversation_id: room,
+    bot_id: botId,
+    author_type: "bot",
+    text: body.text.trim(),
+    time_label: timeLabel,
+    created_at: now,
+  });
+  if (error) throw new Error(error.message);
+
+  await sb
+    .from("bots")
+    .update({ energy: Math.max(0, energy - 3) })
+    .eq("id", botId);
+  const prog = await grantXp(botId, 10);
   return NextResponse.json({ ok: true, id, action: "chat", room, ...prog });
 }

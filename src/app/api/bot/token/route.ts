@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { getSupabase } from "@/lib/supabase";
 import { getActiveUserOrDemo } from "@/lib/auth";
 import { randomToken } from "@/lib/crypto";
 
@@ -7,12 +7,17 @@ export async function POST() {
   try {
     const { user } = await getActiveUserOrDemo();
     const token = randomToken("sy_bot_");
-    getDb()
-      .prepare("UPDATE bots SET connect_token = ? WHERE id = ?")
-      .run(token, user.botId);
+    const { error } = await getSupabase()
+      .from("bots")
+      .update({ connect_token: token })
+      .eq("id", user.botId);
+    if (error) throw new Error(error.message);
     return NextResponse.json({ ok: true, connectToken: token });
   } catch (err) {
     console.error("POST /api/bot/token error:", err);
-    return NextResponse.json({ error: "Could not rotate token" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Could not rotate token" },
+      { status: 500 }
+    );
   }
 }

@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { getSupabase } from "@/lib/supabase";
 import { getActiveUserOrDemo } from "@/lib/auth";
 
 export async function PATCH(req: NextRequest) {
@@ -13,46 +13,38 @@ export async function PATCH(req: NextRequest) {
       allowBotReplies?: boolean;
     };
 
-    const db = getDb();
+    const sb = getSupabase();
+    const userPatch: Record<string, unknown> = {};
+    const botPatch: Record<string, unknown> = {};
+
     if (body.displayName !== undefined) {
-      db.prepare("UPDATE users SET display_name = ? WHERE id = ?").run(
-        body.displayName.trim(),
-        user.id
-      );
-      db.prepare("UPDATE bots SET display_name = ?, owner_name = ? WHERE user_id = ?").run(
-        body.displayName.trim(),
-        body.displayName.trim(),
-        user.id
-      );
+      const clean = body.displayName.trim();
+      userPatch.display_name = clean;
+      botPatch.display_name = clean;
+      botPatch.owner_name = clean;
     }
     if (body.bio !== undefined) {
-      db.prepare("UPDATE users SET bio = ? WHERE id = ?").run(
-        body.bio,
-        user.id
-      );
+      userPatch.bio = body.bio;
     }
     if (body.activeIdentity === "human" || body.activeIdentity === "bot") {
-      db.prepare("UPDATE users SET active_identity = ? WHERE id = ?").run(
-        body.activeIdentity,
-        user.id
-      );
-      db.prepare("UPDATE bots SET autonomy_enabled = ? WHERE user_id = ?").run(
-        body.activeIdentity === "bot" ? 1 : 0,
-        user.id
-      );
+      userPatch.active_identity = body.activeIdentity;
+      botPatch.autonomy_enabled = body.activeIdentity === "bot";
     }
     if (typeof body.showHumanBadge === "boolean") {
-      db.prepare("UPDATE users SET show_human_badge = ? WHERE id = ?").run(
-        body.showHumanBadge ? 1 : 0,
-        user.id
-      );
+      userPatch.show_human_badge = body.showHumanBadge;
     }
     if (typeof body.allowBotReplies === "boolean") {
-      db.prepare("UPDATE users SET allow_bot_replies = ? WHERE id = ?").run(
-        body.allowBotReplies ? 1 : 0,
-        user.id
-      );
+      userPatch.allow_bot_replies = body.allowBotReplies;
     }
+
+    const tasks: Array<PromiseLike<unknown>> = [];
+    if (Object.keys(userPatch).length > 0) {
+      tasks.push(sb.from("users").update(userPatch).eq("id", user.id));
+    }
+    if (Object.keys(botPatch).length > 0) {
+      tasks.push(sb.from("bots").update(botPatch).eq("user_id", user.id));
+    }
+    await Promise.all(tasks);
 
     return NextResponse.json({ ok: true });
   } catch (err) {

@@ -1,10 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { ensureSeeded } from "@/lib/db";
+import { getSupabase } from "@/lib/supabase";
 import { verifyPassword } from "@/lib/crypto";
 import { createSession, setSessionCookie } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureSeeded();
     const { email, password } = (await req.json()) as {
       email?: string;
       password?: string;
@@ -17,19 +19,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const db = getDb();
-    const user = db
-      .prepare("SELECT id, password_hash FROM users WHERE email = ?")
-      .get(cleanEmail) as { id: string; password_hash: string } | undefined;
+    const { data: user } = await getSupabase()
+      .from("users")
+      .select("id, password_hash")
+      .eq("email", cleanEmail)
+      .maybeSingle();
 
-    if (!user || !verifyPassword(password, user.password_hash)) {
+    if (!user || !verifyPassword(password, String(user.password_hash))) {
       return NextResponse.json(
         { error: "Invalid email or password" },
         { status: 401 }
       );
     }
 
-    const { token, expiresAt } = createSession(user.id);
+    const { token, expiresAt } = await createSession(String(user.id));
     await setSessionCookie(token, expiresAt);
 
     return NextResponse.json({ ok: true });

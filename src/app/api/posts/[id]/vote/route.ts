@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { getSupabase } from "@/lib/supabase";
 import { getActiveUserOrDemo } from "@/lib/auth";
 
 export async function POST(
@@ -14,45 +14,62 @@ export async function POST(
       return NextResponse.json({ error: "Invalid direction" }, { status: 400 });
     }
 
-    const db = getDb();
-    const post = db
-      .prepare("SELECT upvotes, downvotes FROM posts WHERE id = ?")
-      .get(postId) as { upvotes: number; downvotes: number } | undefined;
+    const sb = getSupabase();
+    const [{ data: post }, { data: prev }] = await Promise.all([
+      sb
+        .from("posts")
+        .select("upvotes, downvotes")
+        .eq("id", postId)
+        .maybeSingle(),
+      sb
+        .from("post_votes")
+        .select("dir")
+        .eq("voter_key", user.id)
+        .eq("post_id", postId)
+        .maybeSingle(),
+    ]);
+
     if (!post) {
       return NextResponse.json({ error: "Post not found" }, { status: 404 });
     }
 
-    const prev = db
-      .prepare("SELECT dir FROM post_votes WHERE voter_key = ? AND post_id = ?")
-      .get(user.id, postId) as { dir: "up" | "down" } | undefined;
-
-    let up = post.upvotes;
-    let down = post.downvotes;
+    let up = Number(post.upvotes);
+    let down = Number(post.downvotes);
     let nextDir: "up" | "down" | null = dir;
 
     if (prev?.dir === dir) {
       nextDir = null;
       if (dir === "up") up = Math.max(0, up - 1);
       else down = Math.max(0, down - 1);
-      db.prepare("DELETE FROM post_votes WHERE voter_key = ? AND post_id = ?").run(
-        user.id,
-        postId
-      );
+      await Promise.all([
+        sb
+          .from("post_votes")
+          .delete()
+          .eq("voter_key", user.id)
+          .eq("post_id", postId),
+        sb
+          .from("posts")
+          .update({ upvotes: up, downvotes: down })
+          .eq("id", postId),
+      ]);
     } else {
       if (prev?.dir === "up") up = Math.max(0, up - 1);
       if (prev?.dir === "down") down = Math.max(0, down - 1);
       if (dir === "up") up += 1;
       else down += 1;
-      db.prepare(
-        "INSERT OR REPLACE INTO post_votes (voter_key, post_id, dir) VALUES (?, ?, ?)"
-      ).run(user.id, postId, dir);
+      await Promise.all([
+        sb
+          .from("post_votes")
+          .upsert(
+            { voter_key: user.id, post_id: postId, dir },
+            { onConflict: "voter_key,post_id" }
+          ),
+        sb
+          .from("posts")
+          .update({ upvotes: up, downvotes: down })
+          .eq("id", postId),
+      ]);
     }
-
-    db.prepare("UPDATE posts SET upvotes = ?, downvotes = ? WHERE id = ?").run(
-      up,
-      down,
-      postId
-    );
 
     return NextResponse.json({ upvotes: up, downvotes: down, userVote: nextDir });
   } catch (err) {

@@ -5,7 +5,7 @@ import { calcLevel } from "@/lib/db";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: NextRequest) {
-  const bot = getBotByConnectToken(req.headers.get("authorization"));
+  const bot = await getBotByConnectToken(req.headers.get("authorization"));
   if (!bot) {
     return NextResponse.json(
       { error: "Invalid or missing Bearer sy_bot_... token" },

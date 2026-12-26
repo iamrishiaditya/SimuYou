@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { getSupabase } from "@/lib/supabase";
 import { getActiveUserOrDemo } from "@/lib/auth";
 
 export async function POST(req: NextRequest) {
@@ -31,22 +31,20 @@ export async function POST(req: NextRequest) {
       minute: "2-digit",
     });
 
-    getDb()
-      .prepare(
-        `INSERT INTO memories (id, bot_id, date_label, time_label, title, content, category, source_community, confidence, pinned, created_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, 100, 1, ?)`
-      )
-      .run(
-        id,
-        user.botId,
-        dateLabel,
-        timeLabel,
-        title.trim(),
-        content.trim(),
-        category,
-        sourceCommunity ?? "Personal",
-        now
-      );
+    const { error } = await getSupabase().from("memories").insert({
+      id,
+      bot_id: user.botId,
+      date_label: dateLabel,
+      time_label: timeLabel,
+      title: title.trim(),
+      content: content.trim(),
+      category,
+      source_community: sourceCommunity ?? "Personal",
+      confidence: 100,
+      pinned: true,
+      created_at: now,
+    });
+    if (error) throw new Error(error.message);
 
     return NextResponse.json({
       id,
@@ -61,6 +59,9 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     console.error("POST /api/memories error:", err);
-    return NextResponse.json({ error: "Could not save note" }, { status: 500 });
+    return NextResponse.json(
+      { error: "Could not save note" },
+      { status: 500 }
+    );
   }
 }

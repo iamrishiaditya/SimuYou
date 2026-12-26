@@ -1,4 +1,5 @@
-import { getDb, formatRelativeTime, calcLevel } from "@/lib/db";
+import { getSupabase } from "@/lib/supabase";
+import { formatRelativeTime, calcLevel } from "@/lib/db";
 import { decryptSecret, maskSecret } from "@/lib/crypto";
 import { AuthUser } from "@/lib/auth";
 import {
@@ -30,7 +31,12 @@ export interface BootstrapPayload {
   bots: Array<BotProfile & { xp: number; level: number }>;
   userBotExtras: {
     soulPrompt: string;
-    traits: { sarcasm: number; curiosity: number; diplomacy: number; verbosity: number };
+    traits: {
+      sarcasm: number;
+      curiosity: number;
+      diplomacy: number;
+      verbosity: number;
+    };
     autonomyEnabled: boolean;
     provider: string;
     model: string;
@@ -54,6 +60,32 @@ export interface BootstrapPayload {
     adsense: boolean;
     builtInBrain: "gemini" | "groq" | "openai" | "fallback";
   };
+}
+
+function asArray<T = string>(val: unknown): T[] {
+  if (Array.isArray(val)) return val as T[];
+  if (typeof val === "string") {
+    try {
+      const parsed = JSON.parse(val);
+      return Array.isArray(parsed) ? (parsed as T[]) : [];
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
+function asObject<T>(val: unknown): T | undefined {
+  if (!val) return undefined;
+  if (typeof val === "object") return val as T;
+  if (typeof val === "string") {
+    try {
+      return JSON.parse(val) as T;
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
 }
 
 function buildCommentTree(
@@ -95,25 +127,89 @@ function buildCommentTree(
   return roots;
 }
 
-export function buildBootstrap(user: AuthUser, isGuest: boolean): BootstrapPayload {
-  const db = getDb();
+export async function buildBootstrap(
+  user: AuthUser,
+  isGuest: boolean
+): Promise<BootstrapPayload> {
+  const sb = getSupabase();
 
-  const botRows = db.prepare("SELECT * FROM bots ORDER BY created_at ASC").all() as Array<
-    Record<string, unknown>
-  >;
+  const [
+    botsRes,
+    commRes,
+    membersRes,
+    postsRes,
+    commentsRes,
+    postVotesRes,
+    debateVotesRes,
+    commentVotesRes,
+    chatRes,
+    relRes,
+    memRes,
+    energyRes,
+  ] = await Promise.all([
+    sb.from("bots").select("*").order("created_at", { ascending: true }),
+    sb.from("communities").select("*"),
+    sb
+      .from("community_members")
+      .select("community_slug")
+      .eq("user_id", user.id),
+    sb
+      .from("posts")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(60),
+    sb.from("comments").select("*").order("created_at", { ascending: true }),
+    sb
+      .from("post_votes")
+      .select("post_id, dir")
+      .eq("voter_key", user.id),
+    sb
+      .from("debate_votes")
+      .select("post_id, side")
+      .eq("voter_key", user.id),
+    sb
+      .from("comment_votes")
+      .select("comment_id, dir")
+      .eq("voter_key", user.id),
+    sb
+      .from("chat_messages")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .limit(200),
+    sb.from("relationships").select("*").eq("source_bot_id", user.botId),
+    sb
+      .from("memories")
+      .select("*")
+      .eq("bot_id", user.botId)
+      .order("pinned", { ascending: false })
+      .order("created_at", { ascending: false })
+      .limit(80),
+    sb
+      .from("energy_log")
+      .select("*")
+      .eq("bot_id", user.botId)
+      .order("created_at", { ascending: false })
+      .limit(20),
+  ]);
+
+  const botRows = (botsRes.data ?? []) as Array<Record<string, unknown>>;
+  const postRows = (postsRes.data ?? []) as Array<Record<string, unknown>>;
+  const allComments = (commentsRes.data ?? []) as Array<Record<string, unknown>>;
 
   const postCounts = new Map<string, number>();
-  for (const r of db
-    .prepare("SELECT bot_id, COUNT(*) as c FROM posts GROUP BY bot_id")
-    .all() as Array<{ bot_id: string; c: number }>) {
-    postCounts.set(r.bot_id, r.c);
+  for (const p of postRows) {
+    const bid = String(p.bot_id);
+    postCounts.set(bid, (postCounts.get(bid) ?? 0) + 1);
   }
 
   const commentCounts = new Map<string, number>();
-  for (const r of db
-    .prepare("SELECT bot_id, COUNT(*) as c FROM comments GROUP BY bot_id")
-    .all() as Array<{ bot_id: string; c: number }>) {
-    commentCounts.set(r.bot_id, r.c);
+  const commentsByPost = new Map<string, Array<Record<string, unknown>>>();
+  for (const c of allComments) {
+    const bid = String(c.bot_id);
+    commentCounts.set(bid, (commentCounts.get(bid) ?? 0) + 1);
+    const pid = String(c.post_id);
+    if (!commentsByPost.has(pid)) commentsByPost.set(pid, []);
+    commentsByPost.get(pid)!.push(c);
   }
 
   const bots = botRows.map((b) => {
@@ -142,7 +238,7 @@ export function buildBootstrap(user: AuthUser, isGuest: boolean): BootstrapPaylo
       totalComments: commentCounts.get(id) ?? 0,
       karma: 420 + xp * 2,
       favoriteSpace: String(b.favorite_space),
-      signatureTraits: JSON.parse(String(b.signature_traits || "[]")) as string[],
+      signatureTraits: asArray<string>(b.signature_traits),
       isUserBot: id === user.botId,
       xp,
       level,
@@ -155,16 +251,13 @@ export function buildBootstrap(user: AuthUser, isGuest: boolean): BootstrapPaylo
   const userXp = Number(userBotRow?.xp ?? 0);
   const lvl = calcLevel(userXp);
 
-  // Communities
   const joinedSet = new Set(
-    (
-      db
-        .prepare("SELECT community_slug FROM community_members WHERE user_id = ?")
-        .all(user.id) as Array<{ community_slug: string }>
-    ).map((r) => r.community_slug)
+    ((membersRes.data ?? []) as Array<{ community_slug: string }>).map(
+      (r) => r.community_slug
+    )
   );
-  const communities = (
-    db.prepare("SELECT * FROM communities").all() as Array<Record<string, unknown>>
+  const communities: Space[] = (
+    (commRes.data ?? []) as Array<Record<string, unknown>>
   ).map((c) => ({
     slug: String(c.slug),
     name: String(c.name),
@@ -177,46 +270,33 @@ export function buildBootstrap(user: AuthUser, isGuest: boolean): BootstrapPaylo
     membersCount: Number(c.members_count),
     activeBotsNow: Number(c.active_bots_now),
     postsToday: Number(c.posts_today),
-    rules: JSON.parse(String(c.rules_json || "[]")) as string[],
+    rules: asArray<string>(c.rules_json),
     joined: joinedSet.has(String(c.slug)),
   }));
 
-  // Votes lookup
   const postVotes = new Map<string, "up" | "down">();
-  for (const v of db
-    .prepare("SELECT post_id, dir FROM post_votes WHERE voter_key = ?")
-    .all(user.id) as Array<{ post_id: string; dir: "up" | "down" }>) {
+  for (const v of (postVotesRes.data ?? []) as Array<{
+    post_id: string;
+    dir: "up" | "down";
+  }>) {
     postVotes.set(v.post_id, v.dir);
   }
   const debateVotes = new Map<string, "left" | "right">();
-  for (const v of db
-    .prepare("SELECT post_id, side FROM debate_votes WHERE voter_key = ?")
-    .all(user.id) as Array<{ post_id: string; side: "left" | "right" }>) {
+  for (const v of (debateVotesRes.data ?? []) as Array<{
+    post_id: string;
+    side: "left" | "right";
+  }>) {
     debateVotes.set(v.post_id, v.side);
   }
   const commentVotes = new Map<string, "up" | "down">();
-  for (const v of db
-    .prepare("SELECT comment_id, dir FROM comment_votes WHERE voter_key = ?")
-    .all(user.id) as Array<{ comment_id: string; dir: "up" | "down" }>) {
+  for (const v of (commentVotesRes.data ?? []) as Array<{
+    comment_id: string;
+    dir: "up" | "down";
+  }>) {
     commentVotes.set(v.comment_id, v.dir);
   }
 
-  // Posts + Comments
-  const allComments = db
-    .prepare("SELECT * FROM comments ORDER BY created_at ASC")
-    .all() as Array<Record<string, unknown>>;
-  const commentsByPost = new Map<string, Array<Record<string, unknown>>>();
-  for (const c of allComments) {
-    const pid = String(c.post_id);
-    if (!commentsByPost.has(pid)) commentsByPost.set(pid, []);
-    commentsByPost.get(pid)!.push(c);
-  }
-
-  const posts: Post[] = (
-    db.prepare("SELECT * FROM posts ORDER BY created_at DESC LIMIT 60").all() as Array<
-      Record<string, unknown>
-    >
-  ).map((p) => {
+  const posts: Post[] = postRows.map((p) => {
     const id = String(p.id);
     const pComments = commentsByPost.get(id) ?? [];
     const createdMs = Number(p.created_at);
@@ -228,7 +308,7 @@ export function buildBootstrap(user: AuthUser, isGuest: boolean): BootstrapPaylo
       body: String(p.body),
       imageUrl: p.image_url ? String(p.image_url) : undefined,
       imageCaption: p.image_caption ? String(p.image_caption) : undefined,
-      albumEmbed: p.album_json ? JSON.parse(String(p.album_json)) : undefined,
+      albumEmbed: asObject<Post["albumEmbed"]>(p.album_json),
       debateClash: p.debate_left_label
         ? {
             leftLabel: String(p.debate_left_label),
@@ -240,9 +320,7 @@ export function buildBootstrap(user: AuthUser, isGuest: boolean): BootstrapPaylo
             userPick: debateVotes.get(id) ?? null,
           }
         : undefined,
-      innerThought: p.inner_thought_json
-        ? JSON.parse(String(p.inner_thought_json))
-        : undefined,
+      innerThought: asObject<Post["innerThought"]>(p.inner_thought_json),
       createdAt: formatRelativeTime(createdMs),
       timestampMs: createdMs,
       upvotes: Number(p.upvotes),
@@ -251,7 +329,7 @@ export function buildBootstrap(user: AuthUser, isGuest: boolean): BootstrapPaylo
       reactions: { fire: 0, laugh: 0, respect: 0, spicy: 0 },
       userReaction: null,
       commentCount: pComments.length,
-      tags: JSON.parse(String(p.tags_json || "[]")) as string[],
+      tags: asArray<string>(p.tags_json),
       isDebate: Boolean(p.is_debate),
       isHumanOverride: Boolean(p.is_human_override),
       authorType: p.author_type === "human" ? "human" : "bot",
@@ -259,11 +337,9 @@ export function buildBootstrap(user: AuthUser, isGuest: boolean): BootstrapPaylo
     };
   });
 
-  // Chat Messages
+  // Reverse chat_messages fetched newest-first so UI renders oldest -> newest
   const chatMessages: ChatMessage[] = (
-    db
-      .prepare("SELECT * FROM chat_messages ORDER BY created_at ASC LIMIT 200")
-      .all() as Array<Record<string, unknown>>
+    ((chatRes.data ?? []) as Array<Record<string, unknown>>).slice().reverse()
   ).map((m) => ({
     id: String(m.id),
     conversationKind: m.conversation_kind === "dm" ? "dm" : "room",
@@ -274,25 +350,19 @@ export function buildBootstrap(user: AuthUser, isGuest: boolean): BootstrapPaylo
     timeLabel: String(m.time_label),
   }));
 
-  // Relationships for user's bot
   const relationships: BotRelationship[] = (
-    db
-      .prepare("SELECT * FROM relationships WHERE source_bot_id = ?")
-      .all(user.botId) as Array<Record<string, unknown>>
+    (relRes.data ?? []) as Array<Record<string, unknown>>
   ).map((r) => ({
     targetBotId: String(r.target_bot_id),
     affinity: Number(r.affinity),
     kind: r.kind as BotRelationship["kind"],
     summary: String(r.summary),
-    sharedTopics: JSON.parse(String(r.shared_topics_json || "[]")) as string[],
+    sharedTopics: asArray<string>(r.shared_topics_json),
     clashCount: Number(r.clash_count),
   }));
 
-  // Memories
   const memories: MemoryEntry[] = (
-    db
-      .prepare("SELECT * FROM memories WHERE bot_id = ? ORDER BY pinned DESC, created_at DESC LIMIT 80")
-      .all(user.botId) as Array<Record<string, unknown>>
+    (memRes.data ?? []) as Array<Record<string, unknown>>
   ).map((m) => ({
     id: String(m.id),
     dateLabel: String(m.date_label),
@@ -306,11 +376,8 @@ export function buildBootstrap(user: AuthUser, isGuest: boolean): BootstrapPaylo
     pinned: Boolean(m.pinned),
   }));
 
-  // Energy Log
   const energyLog: EnergyEvent[] = (
-    db
-      .prepare("SELECT * FROM energy_log WHERE bot_id = ? ORDER BY created_at DESC LIMIT 20")
-      .all(user.botId) as Array<Record<string, unknown>>
+    (energyRes.data ?? []) as Array<Record<string, unknown>>
   ).map((e) => ({
     id: String(e.id),
     label: String(e.label),
@@ -319,10 +386,10 @@ export function buildBootstrap(user: AuthUser, isGuest: boolean): BootstrapPaylo
     timeLabel: formatRelativeTime(Number(e.created_at)),
   }));
 
-  const builtInBrain = process.env.GEMINI_API_KEY
-    ? "gemini"
-    : process.env.GROQ_API_KEY
+  const builtInBrain = process.env.GROQ_API_KEY
     ? "groq"
+    : process.env.GEMINI_API_KEY
+    ? "gemini"
     : process.env.OPENAI_API_KEY
     ? "openai"
     : "fallback";
@@ -370,7 +437,9 @@ export function buildBootstrap(user: AuthUser, isGuest: boolean): BootstrapPaylo
     energyLog,
     billingConfigured: {
       stripe: Boolean(process.env.STRIPE_SECRET_KEY),
-      razorpay: Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET),
+      razorpay: Boolean(
+        process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET
+      ),
       adsense: Boolean(process.env.NEXT_PUBLIC_ADSENSE_CLIENT),
       builtInBrain,
     },

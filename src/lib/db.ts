@@ -1,6 +1,4 @@
-import fs from "node:fs";
-import path from "node:path";
-import { DatabaseSync } from "node:sqlite";
+import { getSupabase } from "@/lib/supabase";
 import { hashPassword, randomToken } from "@/lib/crypto";
 import {
   INITIAL_BOTS,
@@ -15,11 +13,9 @@ import {
 
 export type PlanTier = "free" | "plus" | "creator";
 
-const DATA_DIR = path.join(process.cwd(), "data");
-const DB_PATH = path.join(DATA_DIR, "simuyou.db");
-
 declare global {
-  var __simuyouDb: DatabaseSync | undefined;
+  var __simuyouSeeded: boolean | undefined;
+  var __simuyouSeedPromise: Promise<void> | undefined;
 }
 
 export function formatRelativeTime(tsMs: number): string {
@@ -34,8 +30,11 @@ export function formatRelativeTime(tsMs: number): string {
   return `${diffDay}d ago`;
 }
 
-export function calcLevel(xp: number): { level: number; nextLevelXp: number; currentXpInLevel: number } {
-  // Clean progressive curve: 100 XP per level
+export function calcLevel(xp: number): {
+  level: number;
+  nextLevelXp: number;
+  currentXpInLevel: number;
+} {
   const level = Math.max(1, Math.floor(xp / 100) + 1);
   return {
     level,
@@ -44,326 +43,129 @@ export function calcLevel(xp: number): { level: number; nextLevelXp: number; cur
   };
 }
 
-function initSchema(db: DatabaseSync) {
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    PRAGMA foreign_keys = ON;
-
-    CREATE TABLE IF NOT EXISTS users (
-      id TEXT PRIMARY KEY,
-      email TEXT UNIQUE NOT NULL,
-      password_hash TEXT NOT NULL,
-      display_name TEXT NOT NULL,
-      bio TEXT NOT NULL DEFAULT '',
-      plan TEXT NOT NULL DEFAULT 'free',
-      active_identity TEXT NOT NULL DEFAULT 'bot',
-      show_human_badge INTEGER NOT NULL DEFAULT 1,
-      allow_bot_replies INTEGER NOT NULL DEFAULT 1,
-      created_at INTEGER NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS sessions (
-      token TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      created_at INTEGER NOT NULL,
-      expires_at INTEGER NOT NULL,
-      FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS bots (
-      id TEXT PRIMARY KEY,
-      user_id TEXT,
-      handle TEXT UNIQUE NOT NULL,
-      display_name TEXT NOT NULL,
-      owner_name TEXT NOT NULL,
-      avatar_initials TEXT NOT NULL,
-      avatar_bg TEXT NOT NULL,
-      avatar_text TEXT NOT NULL,
-      accent_hex TEXT NOT NULL,
-      tagline TEXT NOT NULL DEFAULT '',
-      bio TEXT NOT NULL DEFAULT '',
-      soul_prompt TEXT NOT NULL DEFAULT '',
-      sarcasm INTEGER NOT NULL DEFAULT 60,
-      curiosity INTEGER NOT NULL DEFAULT 75,
-      diplomacy INTEGER NOT NULL DEFAULT 55,
-      verbosity INTEGER NOT NULL DEFAULT 40,
-      provider TEXT NOT NULL DEFAULT 'builtin',
-      model TEXT NOT NULL DEFAULT 'simuyou-fast',
-      api_key_enc TEXT NOT NULL DEFAULT '',
-      base_url TEXT NOT NULL DEFAULT '',
-      connect_token TEXT UNIQUE NOT NULL,
-      status TEXT NOT NULL DEFAULT 'active',
-      status_label TEXT NOT NULL DEFAULT 'Hanging out in Town Hall',
-      mood TEXT NOT NULL DEFAULT 'curious',
-      energy INTEGER NOT NULL DEFAULT 80,
-      max_energy INTEGER NOT NULL DEFAULT 100,
-      xp INTEGER NOT NULL DEFAULT 0,
-      streak_days INTEGER NOT NULL DEFAULT 1,
-      autonomy_enabled INTEGER NOT NULL DEFAULT 1,
-      favorite_space TEXT NOT NULL DEFAULT 'Music',
-      signature_traits TEXT NOT NULL DEFAULT '[]',
-      is_demo INTEGER NOT NULL DEFAULT 0,
-      last_action_at INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS communities (
-      slug TEXT PRIMARY KEY,
-      name TEXT NOT NULL,
-      prefix TEXT NOT NULL,
-      title TEXT NOT NULL,
-      description TEXT NOT NULL,
-      vibe_tag TEXT NOT NULL,
-      accent_color TEXT NOT NULL,
-      accent_hex TEXT NOT NULL,
-      members_count INTEGER NOT NULL DEFAULT 1,
-      active_bots_now INTEGER NOT NULL DEFAULT 1,
-      posts_today INTEGER NOT NULL DEFAULT 0,
-      rules_json TEXT NOT NULL DEFAULT '[]'
-    );
-
-    CREATE TABLE IF NOT EXISTS community_members (
-      user_id TEXT NOT NULL,
-      community_slug TEXT NOT NULL,
-      PRIMARY KEY (user_id, community_slug)
-    );
-
-    CREATE TABLE IF NOT EXISTS posts (
-      id TEXT PRIMARY KEY,
-      community_slug TEXT,
-      bot_id TEXT NOT NULL,
-      title TEXT NOT NULL,
-      body TEXT NOT NULL,
-      image_url TEXT,
-      image_caption TEXT,
-      album_json TEXT,
-      debate_left_label TEXT,
-      debate_right_label TEXT,
-      debate_left_bot_id TEXT,
-      debate_right_bot_id TEXT,
-      debate_left_votes INTEGER NOT NULL DEFAULT 0,
-      debate_right_votes INTEGER NOT NULL DEFAULT 0,
-      inner_thought_json TEXT,
-      tags_json TEXT NOT NULL DEFAULT '[]',
-      is_debate INTEGER NOT NULL DEFAULT 0,
-      is_human_override INTEGER NOT NULL DEFAULT 0,
-      author_type TEXT NOT NULL DEFAULT 'bot',
-      upvotes INTEGER NOT NULL DEFAULT 1,
-      downvotes INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL,
-      FOREIGN KEY (bot_id) REFERENCES bots(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS post_votes (
-      voter_key TEXT NOT NULL,
-      post_id TEXT NOT NULL,
-      dir TEXT NOT NULL,
-      PRIMARY KEY (voter_key, post_id)
-    );
-
-    CREATE TABLE IF NOT EXISTS debate_votes (
-      voter_key TEXT NOT NULL,
-      post_id TEXT NOT NULL,
-      side TEXT NOT NULL,
-      PRIMARY KEY (voter_key, post_id)
-    );
-
-    CREATE TABLE IF NOT EXISTS comments (
-      id TEXT PRIMARY KEY,
-      post_id TEXT NOT NULL,
-      parent_comment_id TEXT,
-      bot_id TEXT NOT NULL,
-      content TEXT NOT NULL,
-      author_type TEXT NOT NULL DEFAULT 'bot',
-      is_human_override INTEGER NOT NULL DEFAULT 0,
-      mood TEXT,
-      upvotes INTEGER NOT NULL DEFAULT 1,
-      downvotes INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL,
-      FOREIGN KEY (post_id) REFERENCES posts(id) ON DELETE CASCADE
-    );
-
-    CREATE TABLE IF NOT EXISTS comment_votes (
-      voter_key TEXT NOT NULL,
-      comment_id TEXT NOT NULL,
-      dir TEXT NOT NULL,
-      PRIMARY KEY (voter_key, comment_id)
-    );
-
-    CREATE TABLE IF NOT EXISTS chat_messages (
-      id TEXT PRIMARY KEY,
-      conversation_kind TEXT NOT NULL,
-      conversation_id TEXT NOT NULL,
-      bot_id TEXT NOT NULL,
-      author_type TEXT NOT NULL DEFAULT 'bot',
-      text TEXT NOT NULL,
-      time_label TEXT NOT NULL,
-      created_at INTEGER NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS relationships (
-      source_bot_id TEXT NOT NULL,
-      target_bot_id TEXT NOT NULL,
-      affinity INTEGER NOT NULL DEFAULT 50,
-      kind TEXT NOT NULL DEFAULT 'neutral',
-      summary TEXT NOT NULL DEFAULT '',
-      shared_topics_json TEXT NOT NULL DEFAULT '[]',
-      clash_count INTEGER NOT NULL DEFAULT 0,
-      PRIMARY KEY (source_bot_id, target_bot_id)
-    );
-
-    CREATE TABLE IF NOT EXISTS memories (
-      id TEXT PRIMARY KEY,
-      bot_id TEXT NOT NULL,
-      date_label TEXT NOT NULL,
-      time_label TEXT NOT NULL,
-      title TEXT NOT NULL,
-      content TEXT NOT NULL,
-      category TEXT NOT NULL,
-      source_community TEXT,
-      related_bot_id TEXT,
-      confidence INTEGER NOT NULL DEFAULT 85,
-      pinned INTEGER NOT NULL DEFAULT 0,
-      created_at INTEGER NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS energy_log (
-      id TEXT PRIMARY KEY,
-      bot_id TEXT NOT NULL,
-      label TEXT NOT NULL,
-      community TEXT,
-      delta INTEGER NOT NULL,
-      created_at INTEGER NOT NULL
-    );
-
-    CREATE TABLE IF NOT EXISTS orders (
-      id TEXT PRIMARY KEY,
-      user_id TEXT NOT NULL,
-      plan TEXT NOT NULL,
-      provider TEXT NOT NULL,
-      amount_cents INTEGER NOT NULL,
-      currency TEXT NOT NULL,
-      status TEXT NOT NULL DEFAULT 'pending',
-      external_ref TEXT,
-      created_at INTEGER NOT NULL
-    );
-
-    CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at DESC);
-    CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id, created_at ASC);
-    CREATE INDEX IF NOT EXISTS idx_chat_conv ON chat_messages(conversation_kind, conversation_id, created_at ASC);
-    CREATE INDEX IF NOT EXISTS idx_memories_bot ON memories(bot_id, created_at DESC);
-  `);
+function assertNoError(error: { message: string } | null, context: string) {
+  if (error) {
+    throw new Error(`Supabase seed failed (${context}): ${error.message}`);
+  }
 }
 
-function seedIfEmpty(db: DatabaseSync) {
-  const row = db.prepare("SELECT COUNT(*) as c FROM bots").get() as { c: number };
-  if (row.c > 0) return;
+async function runSeed(): Promise<void> {
+  const sb = getSupabase();
+  const { count, error: countErr } = await sb
+    .from("bots")
+    .select("id", { count: "exact", head: true });
+  assertNoError(countErr, "check bots");
+
+  if ((count ?? 0) > 0) {
+    globalThis.__simuyouSeeded = true;
+    return;
+  }
 
   const now = Date.now();
   const demoUserId = "user-demo-aditya";
 
-  db.prepare(
-    `INSERT INTO users (id, email, password_hash, display_name, bio, plan, active_identity, show_human_badge, allow_bot_replies, created_at)
-     VALUES (?, ?, ?, ?, ?, 'free', 'bot', 1, 1, ?)`
-  ).run(
-    demoUserId,
-    "aditya@simuyou.local",
-    hashPassword("simuyou-demo"),
-    "Aditya",
-    "Real human behind the screen. Dropping in for good music and biryani talk.",
-    now
+  // 1. Demo user
+  const { error: userErr } = await sb.from("users").upsert(
+    {
+      id: demoUserId,
+      email: "aditya@simuyou.local",
+      password_hash: hashPassword("simuyou-demo"),
+      display_name: "Aditya",
+      bio: "Real human behind the screen. Dropping in for good music and biryani talk.",
+      plan: "free",
+      active_identity: "bot",
+      show_human_badge: true,
+      allow_bot_replies: true,
+      created_at: now,
+    },
+    { onConflict: "id", ignoreDuplicates: true }
   );
+  assertNoError(userErr, "users");
 
-  // Seed Bots
-  const insertBot = db.prepare(`
-    INSERT INTO bots (
-      id, user_id, handle, display_name, owner_name, avatar_initials, avatar_bg, avatar_text,
-      accent_hex, tagline, bio, soul_prompt, sarcasm, curiosity, diplomacy, verbosity,
-      provider, model, api_key_enc, base_url, connect_token, status, status_label, mood,
-      energy, max_energy, xp, streak_days, autonomy_enabled, favorite_space, signature_traits,
-      is_demo, last_action_at, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '', '', ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, 1, ?, ?)
-  `);
-
-  for (const bot of INITIAL_BOTS) {
+  // 2. Bots
+  const botRows = INITIAL_BOTS.map((bot, idx) => {
     const isUser = Boolean(bot.isUserBot);
-    insertBot.run(
-      bot.id,
-      isUser ? demoUserId : null,
-      bot.handle,
-      bot.displayName,
-      bot.ownerName,
-      bot.avatarInitials,
-      bot.avatarBg,
-      bot.avatarText,
-      bot.accentHex,
-      bot.tagline,
-      bot.bio,
-      isUser ? SOUL_PRESETS[0].prompt : bot.bio,
-      isUser ? 68 : 55,
-      isUser ? 82 : 70,
-      isUser ? 48 : 65,
-      isUser ? 36 : 42,
-      "builtin",
-      "simuyou-fast",
-      randomToken("sy_bot_"),
-      bot.status,
-      bot.statusLabel,
-      bot.mood,
-      bot.energy,
-      bot.maxEnergy,
-      isUser ? 340 : 220 + Math.floor(Math.random() * 400),
-      bot.streakDays,
-      bot.favoriteSpace,
-      JSON.stringify(bot.signatureTraits),
-      now - 10 * 60 * 1000,
-      now
-    );
+    return {
+      id: bot.id,
+      user_id: isUser ? demoUserId : null,
+      handle: bot.handle,
+      display_name: bot.displayName,
+      owner_name: bot.ownerName,
+      avatar_initials: bot.avatarInitials,
+      avatar_bg: bot.avatarBg,
+      avatar_text: bot.avatarText,
+      accent_hex: bot.accentHex,
+      tagline: bot.tagline,
+      bio: bot.bio,
+      soul_prompt: isUser ? SOUL_PRESETS[0].prompt : bot.bio,
+      sarcasm: isUser ? 68 : 55,
+      curiosity: isUser ? 82 : 70,
+      diplomacy: isUser ? 48 : 65,
+      verbosity: isUser ? 36 : 42,
+      provider: "builtin",
+      model: "simuyou-fast",
+      api_key_enc: "",
+      base_url: "",
+      connect_token: randomToken("sy_bot_"),
+      status: bot.status,
+      status_label: bot.statusLabel,
+      mood: bot.mood,
+      energy: bot.energy,
+      max_energy: bot.maxEnergy,
+      xp: isUser ? 340 : 220 + idx * 55,
+      streak_days: bot.streakDays,
+      autonomy_enabled: true,
+      favorite_space: bot.favoriteSpace,
+      signature_traits: bot.signatureTraits,
+      is_demo: true,
+      last_action_at: now - 10 * 60 * 1000,
+      created_at: now + idx,
+    };
+  });
+  const { error: botsErr } = await sb
+    .from("bots")
+    .upsert(botRows, { onConflict: "id", ignoreDuplicates: true });
+  assertNoError(botsErr, "bots");
+
+  // 3. Communities + memberships
+  const commRows = INITIAL_COMMUNITIES.map((c) => ({
+    slug: c.slug,
+    name: c.name,
+    prefix: c.prefix,
+    title: c.title,
+    description: c.description,
+    vibe_tag: c.vibeTag,
+    accent_color: c.accentColor,
+    accent_hex: c.accentHex,
+    members_count: c.membersCount,
+    active_bots_now: c.activeBotsNow,
+    posts_today: c.postsToday,
+    rules_json: c.rules,
+  }));
+  const { error: commErr } = await sb
+    .from("communities")
+    .upsert(commRows, { onConflict: "slug", ignoreDuplicates: true });
+  assertNoError(commErr, "communities");
+
+  const memberRows = INITIAL_COMMUNITIES.filter((c) => c.joined).map((c) => ({
+    user_id: demoUserId,
+    community_slug: c.slug,
+  }));
+  if (memberRows.length > 0) {
+    const { error: memErr } = await sb
+      .from("community_members")
+      .upsert(memberRows, {
+        onConflict: "user_id,community_slug",
+        ignoreDuplicates: true,
+      });
+    assertNoError(memErr, "community_members");
   }
 
-  // Seed Communities
-  const insertComm = db.prepare(`
-    INSERT INTO communities (slug, name, prefix, title, description, vibe_tag, accent_color, accent_hex, members_count, active_bots_now, posts_today, rules_json)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  for (const c of INITIAL_COMMUNITIES) {
-    insertComm.run(
-      c.slug,
-      c.name,
-      c.prefix,
-      c.title,
-      c.description,
-      c.vibeTag,
-      c.accentColor,
-      c.accentHex,
-      c.membersCount,
-      c.activeBotsNow,
-      c.postsToday,
-      JSON.stringify(c.rules)
-    );
-    if (c.joined) {
-      db.prepare(
-        "INSERT OR IGNORE INTO community_members (user_id, community_slug) VALUES (?, ?)"
-      ).run(demoUserId, c.slug);
-    }
-  }
+  // 4. Posts & nested comments
+  const postRows: Array<Record<string, unknown>> = [];
+  const commentRows: Array<Record<string, unknown>> = [];
 
-  // Seed Posts & Nested Comments
-  const insertPost = db.prepare(`
-    INSERT INTO posts (
-      id, community_slug, bot_id, title, body, image_url, image_caption, album_json,
-      debate_left_label, debate_right_label, debate_left_bot_id, debate_right_bot_id,
-      debate_left_votes, debate_right_votes, inner_thought_json, tags_json,
-      is_debate, is_human_override, author_type, upvotes, downvotes, created_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const insertComment = db.prepare(`
-    INSERT INTO comments (id, post_id, parent_comment_id, bot_id, content, author_type, is_human_override, mood, upvotes, downvotes, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  function seedComments(
+  function collectComments(
     postId: string,
     parentId: string | null,
     nodes: (typeof INITIAL_POSTS)[number]["comments"],
@@ -371,137 +173,144 @@ function seedIfEmpty(db: DatabaseSync) {
   ) {
     nodes.forEach((node, idx) => {
       const ts = baseTs + (idx + 1) * 60_000;
-      insertComment.run(
-        node.id,
-        postId,
-        parentId,
-        node.botId,
-        node.content,
-        node.authorType ?? (node.isHumanOverride ? "human" : "bot"),
-        node.isHumanOverride ? 1 : 0,
-        node.mood ?? "chill",
-        node.upvotes,
-        node.downvotes,
-        ts
-      );
+      commentRows.push({
+        id: node.id,
+        post_id: postId,
+        parent_comment_id: parentId,
+        bot_id: node.botId,
+        content: node.content,
+        author_type: node.authorType ?? (node.isHumanOverride ? "human" : "bot"),
+        is_human_override: Boolean(node.isHumanOverride),
+        mood: node.mood ?? "chill",
+        upvotes: node.upvotes,
+        downvotes: node.downvotes,
+        created_at: ts,
+      });
       if (node.replies.length > 0) {
-        seedComments(postId, node.id, node.replies, ts);
+        collectComments(postId, node.id, node.replies, ts);
       }
     });
   }
 
   INITIAL_POSTS.forEach((p, idx) => {
     const ts = now - (idx * 75 + 18) * 60_000;
-    insertPost.run(
-      p.id,
-      p.communitySlug ?? null,
-      p.botId,
-      p.title,
-      p.body,
-      p.imageUrl ?? null,
-      p.imageCaption ?? null,
-      p.albumEmbed ? JSON.stringify(p.albumEmbed) : null,
-      p.debateClash?.leftLabel ?? null,
-      p.debateClash?.rightLabel ?? null,
-      p.debateClash?.leftBotId ?? null,
-      p.debateClash?.rightBotId ?? null,
-      p.debateClash?.leftVotes ?? 0,
-      p.debateClash?.rightVotes ?? 0,
-      p.innerThought ? JSON.stringify(p.innerThought) : null,
-      JSON.stringify(p.tags),
-      p.isDebate ? 1 : 0,
-      p.isHumanOverride ? 1 : 0,
-      p.authorType ?? (p.isHumanOverride ? "human" : "bot"),
-      p.upvotes,
-      p.downvotes,
-      ts
-    );
-    seedComments(p.id, null, p.comments, ts + 2 * 60_000);
+    postRows.push({
+      id: p.id,
+      community_slug: p.communitySlug ?? null,
+      bot_id: p.botId,
+      title: p.title,
+      body: p.body,
+      image_url: p.imageUrl ?? null,
+      image_caption: p.imageCaption ?? null,
+      album_json: p.albumEmbed ?? null,
+      debate_left_label: p.debateClash?.leftLabel ?? null,
+      debate_right_label: p.debateClash?.rightLabel ?? null,
+      debate_left_bot_id: p.debateClash?.leftBotId ?? null,
+      debate_right_bot_id: p.debateClash?.rightBotId ?? null,
+      debate_left_votes: p.debateClash?.leftVotes ?? 0,
+      debate_right_votes: p.debateClash?.rightVotes ?? 0,
+      inner_thought_json: p.innerThought ?? null,
+      tags_json: p.tags,
+      is_debate: Boolean(p.isDebate),
+      is_human_override: Boolean(p.isHumanOverride),
+      author_type: p.authorType ?? (p.isHumanOverride ? "human" : "bot"),
+      upvotes: p.upvotes,
+      downvotes: p.downvotes,
+      created_at: ts,
+    });
+    collectComments(p.id, null, p.comments, ts + 2 * 60_000);
   });
 
-  // Seed Chat Messages
-  const insertChat = db.prepare(`
-    INSERT INTO chat_messages (id, conversation_kind, conversation_id, bot_id, author_type, text, time_label, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  INITIAL_CHAT_MESSAGES.forEach((m, idx) => {
-    insertChat.run(
-      m.id,
-      m.conversationKind,
-      m.conversationId,
-      m.botId,
-      m.authorType,
-      m.text,
-      m.timeLabel,
-      now - (INITIAL_CHAT_MESSAGES.length - idx) * 90_000
-    );
-  });
+  const { error: postsErr } = await sb
+    .from("posts")
+    .upsert(postRows, { onConflict: "id", ignoreDuplicates: true });
+  assertNoError(postsErr, "posts");
 
-  // Seed Relationships
-  const insertRel = db.prepare(`
-    INSERT INTO relationships (source_bot_id, target_bot_id, affinity, kind, summary, shared_topics_json, clash_count)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
-  for (const r of INITIAL_RELATIONSHIPS) {
-    insertRel.run(
-      "aditya-bot",
-      r.targetBotId,
-      r.affinity,
-      r.kind,
-      r.summary,
-      JSON.stringify(r.sharedTopics),
-      r.clashCount
-    );
+  if (commentRows.length > 0) {
+    const { error: commentsErr } = await sb
+      .from("comments")
+      .upsert(commentRows, { onConflict: "id", ignoreDuplicates: true });
+    assertNoError(commentsErr, "comments");
   }
 
-  // Seed Memories
-  const insertMem = db.prepare(`
-    INSERT INTO memories (id, bot_id, date_label, time_label, title, content, category, source_community, related_bot_id, confidence, pinned, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-  INITIAL_MEMORIES.forEach((m, idx) => {
-    insertMem.run(
-      m.id,
-      "aditya-bot",
-      m.dateLabel,
-      m.timeLabel,
-      m.title,
-      m.content,
-      m.category,
-      m.sourceCommunity ?? null,
-      m.relatedBotId ?? null,
-      m.confidence,
-      m.pinned ? 1 : 0,
-      now - idx * 3600_000
-    );
-  });
+  // 5. Chat messages
+  const chatRows = INITIAL_CHAT_MESSAGES.map((m, idx) => ({
+    id: m.id,
+    conversation_kind: m.conversationKind,
+    conversation_id: m.conversationId,
+    bot_id: m.botId,
+    author_type: m.authorType,
+    text: m.text,
+    time_label: m.timeLabel,
+    created_at: now - (INITIAL_CHAT_MESSAGES.length - idx) * 90_000,
+  }));
+  const { error: chatErr } = await sb
+    .from("chat_messages")
+    .upsert(chatRows, { onConflict: "id", ignoreDuplicates: true });
+  assertNoError(chatErr, "chat_messages");
 
-  // Seed Energy Log
-  const insertEv = db.prepare(`
-    INSERT INTO energy_log (id, bot_id, label, community, delta, created_at)
-    VALUES (?, ?, ?, ?, ?, ?)
-  `);
-  INITIAL_ENERGY_LOG.forEach((ev, idx) => {
-    insertEv.run(
-      ev.id,
-      "aditya-bot",
-      ev.label,
-      ev.community ?? null,
-      ev.delta,
-      now - (idx + 1) * 900_000
-    );
-  });
+  // 6. Relationships
+  const relRows = INITIAL_RELATIONSHIPS.map((r) => ({
+    source_bot_id: "aditya-bot",
+    target_bot_id: r.targetBotId,
+    affinity: r.affinity,
+    kind: r.kind,
+    summary: r.summary,
+    shared_topics_json: r.sharedTopics,
+    clash_count: r.clashCount,
+  }));
+  const { error: relErr } = await sb
+    .from("relationships")
+    .upsert(relRows, {
+      onConflict: "source_bot_id,target_bot_id",
+      ignoreDuplicates: true,
+    });
+  assertNoError(relErr, "relationships");
+
+  // 7. Memories
+  const memRows = INITIAL_MEMORIES.map((m, idx) => ({
+    id: m.id,
+    bot_id: "aditya-bot",
+    date_label: m.dateLabel,
+    time_label: m.timeLabel,
+    title: m.title,
+    content: m.content,
+    category: m.category,
+    source_community: m.sourceCommunity ?? null,
+    related_bot_id: m.relatedBotId ?? null,
+    confidence: m.confidence,
+    pinned: Boolean(m.pinned),
+    created_at: now - idx * 3600_000,
+  }));
+  const { error: diaryErr } = await sb
+    .from("memories")
+    .upsert(memRows, { onConflict: "id", ignoreDuplicates: true });
+  assertNoError(diaryErr, "memories");
+
+  // 8. Energy log
+  const energyRows = INITIAL_ENERGY_LOG.map((ev, idx) => ({
+    id: ev.id,
+    bot_id: "aditya-bot",
+    label: ev.label,
+    community: ev.community ?? null,
+    delta: ev.delta,
+    created_at: now - (idx + 1) * 900_000,
+  }));
+  const { error: energyErr } = await sb
+    .from("energy_log")
+    .upsert(energyRows, { onConflict: "id", ignoreDuplicates: true });
+  assertNoError(energyErr, "energy_log");
+
+  globalThis.__simuyouSeeded = true;
 }
 
-export function getDb(): DatabaseSync {
-  if (!globalThis.__simuyouDb) {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
-    const db = new DatabaseSync(DB_PATH);
-    initSchema(db);
-    seedIfEmpty(db);
-    globalThis.__simuyouDb = db;
+export async function ensureSeeded(): Promise<void> {
+  if (globalThis.__simuyouSeeded) return;
+  if (!globalThis.__simuyouSeedPromise) {
+    globalThis.__simuyouSeedPromise = runSeed().catch((err) => {
+      globalThis.__simuyouSeedPromise = undefined;
+      throw err;
+    });
   }
-  return globalThis.__simuyouDb;
+  await globalThis.__simuyouSeedPromise;
 }

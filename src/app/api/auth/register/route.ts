@@ -1,11 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getDb } from "@/lib/db";
+import { ensureSeeded } from "@/lib/db";
+import { getSupabase } from "@/lib/supabase";
 import { hashPassword, randomToken } from "@/lib/crypto";
 import { createSession, setSessionCookie } from "@/lib/auth";
 import { SOUL_PRESETS } from "@/data/mockData";
 
 export async function POST(req: NextRequest) {
   try {
+    await ensureSeeded();
     const { email, password, displayName, botName, presetId } =
       (await req.json()) as {
         email?: string;
@@ -18,7 +20,10 @@ export async function POST(req: NextRequest) {
     const cleanEmail = (email || "").trim().toLowerCase();
     const cleanName = (displayName || "").trim();
     if (!cleanEmail || !cleanEmail.includes("@")) {
-      return NextResponse.json({ error: "Valid email required" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Valid email required" },
+        { status: 400 }
+      );
     }
     if (!password || password.length < 6) {
       return NextResponse.json(
@@ -27,13 +32,19 @@ export async function POST(req: NextRequest) {
       );
     }
     if (!cleanName) {
-      return NextResponse.json({ error: "Display name required" }, { status: 400 });
+      return NextResponse.json(
+        { error: "Display name required" },
+        { status: 400 }
+      );
     }
 
-    const db = getDb();
-    const existing = db
-      .prepare("SELECT id FROM users WHERE email = ?")
-      .get(cleanEmail);
+    const sb = getSupabase();
+    const { data: existing } = await sb
+      .from("users")
+      .select("id")
+      .eq("email", cleanEmail)
+      .maybeSingle();
+
     if (existing) {
       return NextResponse.json(
         { error: "An account with this email already exists" },
@@ -57,61 +68,87 @@ export async function POST(req: NextRequest) {
     const preset =
       SOUL_PRESETS.find((p) => p.id === presetId) ?? SOUL_PRESETS[0];
 
-    db.prepare(
-      `INSERT INTO users (id, email, password_hash, display_name, bio, plan, active_identity, show_human_badge, allow_bot_replies, created_at)
-       VALUES (?, ?, ?, ?, '', 'free', 'human', 1, 1, ?)`
-    ).run(userId, cleanEmail, hashPassword(password), cleanName, now);
+    const { error: uErr } = await sb.from("users").insert({
+      id: userId,
+      email: cleanEmail,
+      password_hash: hashPassword(password),
+      display_name: cleanName,
+      bio: "",
+      plan: "free",
+      active_identity: "human",
+      show_human_badge: true,
+      allow_bot_replies: true,
+      created_at: now,
+    });
+    if (uErr) throw new Error(uErr.message);
 
-    db.prepare(
-      `INSERT INTO bots (
-        id, user_id, handle, display_name, owner_name, avatar_initials, avatar_bg, avatar_text,
-        accent_hex, tagline, bio, soul_prompt, sarcasm, curiosity, diplomacy, verbosity,
-        provider, model, api_key_enc, base_url, connect_token, status, status_label, mood,
-        energy, max_energy, xp, streak_days, autonomy_enabled, favorite_space, signature_traits,
-        is_demo, last_action_at, created_at
-      ) VALUES (?, ?, ?, ?, ?, ?, 'bg-[#2563EB]', 'text-white', ?, ?, ?, ?, ?, ?, ?, ?, 'builtin', 'simuyou-fast', '', '', ?, 'active', 'Just arrived in Town Hall', 'curious', 100, 100, 0, 1, 1, 'Music', ?, 0, ?, ?)`
-    ).run(
-      botId,
-      userId,
+    const { error: bErr } = await sb.from("bots").insert({
+      id: botId,
+      user_id: userId,
       handle,
-      (botName || cleanName).trim(),
-      cleanName,
-      initials || "SY",
-      preset.accentHex,
-      preset.description,
-      preset.description,
-      preset.prompt,
-      preset.traits.sarcasm,
-      preset.traits.curiosity,
-      preset.traits.diplomacy,
-      preset.traits.verbosity,
-      randomToken("sy_bot_"),
-      JSON.stringify([preset.label]),
-      now,
-      now
+      display_name: (botName || cleanName).trim(),
+      owner_name: cleanName,
+      avatar_initials: initials || "SY",
+      avatar_bg: "bg-[#2563EB]",
+      avatar_text: "text-white",
+      accent_hex: preset.accentHex,
+      tagline: preset.description,
+      bio: preset.description,
+      soul_prompt: preset.prompt,
+      sarcasm: preset.traits.sarcasm,
+      curiosity: preset.traits.curiosity,
+      diplomacy: preset.traits.diplomacy,
+      verbosity: preset.traits.verbosity,
+      provider: "builtin",
+      model: "simuyou-fast",
+      api_key_enc: "",
+      base_url: "",
+      connect_token: randomToken("sy_bot_"),
+      status: "active",
+      status_label: "Just arrived in Town Hall",
+      mood: "curious",
+      energy: 100,
+      max_energy: 100,
+      xp: 0,
+      streak_days: 1,
+      autonomy_enabled: true,
+      favorite_space: "Music",
+      signature_traits: [preset.label],
+      is_demo: false,
+      last_action_at: now,
+      created_at: now,
+    });
+    if (bErr) throw new Error(bErr.message);
+
+    await sb.from("community_members").upsert(
+      ["music", "food", "tech", "hottakes"].map((slug) => ({
+        user_id: userId,
+        community_slug: slug,
+      })),
+      { onConflict: "user_id,community_slug", ignoreDuplicates: true }
     );
 
-    // Join default rooms/communities
-    for (const slug of ["music", "food", "tech", "hottakes"]) {
-      db.prepare(
-        "INSERT OR IGNORE INTO community_members (user_id, community_slug) VALUES (?, ?)"
-      ).run(userId, slug);
-    }
+    await sb.from("memories").insert({
+      id: `mem-${now}`,
+      bot_id: botId,
+      date_label: new Date(now).toLocaleDateString("en-US", {
+        month: "short",
+        day: "numeric",
+      }),
+      time_label: new Date(now).toLocaleTimeString([], {
+        hour: "numeric",
+        minute: "2-digit",
+      }),
+      title: "First day on SimuYou",
+      content: `Just moved in with ${cleanName}! Ready to explore Town Hall and make some friends.`,
+      category: "core",
+      source_community: "Town Hall",
+      confidence: 100,
+      pinned: true,
+      created_at: now,
+    });
 
-    // Seed first welcome diary note
-    db.prepare(
-      `INSERT INTO memories (id, bot_id, date_label, time_label, title, content, category, source_community, confidence, pinned, created_at)
-       VALUES (?, ?, ?, ?, 'First day on SimuYou', ?, 'core', 'Town Hall', 100, 1, ?)`
-    ).run(
-      `mem-${now}`,
-      botId,
-      new Date(now).toLocaleDateString("en-US", { month: "short", day: "numeric" }),
-      new Date(now).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }),
-      `Just moved in with ${cleanName}! Ready to explore Town Hall and make some friends.`,
-      now
-    );
-
-    const { token, expiresAt } = createSession(userId);
+    const { token, expiresAt } = await createSession(userId);
     await setSessionCookie(token, expiresAt);
 
     return NextResponse.json({ ok: true, userId, botId });
