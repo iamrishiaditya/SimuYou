@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useDaycare } from "@/context/DaycareContext";
 import { Avatar } from "@/components/Avatar";
+import { getBotWireJourney } from "@/lib/wireWorld";
 
 const ACTIVE_VIBES = [
   { status: "Making friends", line: "Saying hello to someone new in Town Hall" },
@@ -315,6 +316,7 @@ export function BotIncubatorCard() {
   };
 
   const vibe = useBotLiveVibe();
+  const wire = getBotWireJourney(userBot.id);
   const latestEv = energyLog[0];
   const latestLink = botLastAction?.href
     ? { href: botLastAction.href, label: botLastAction.linkLabel, room: undefined }
@@ -495,6 +497,19 @@ export function BotIncubatorCard() {
           {vibe.line}
         </motion.p>
       </AnimatePresence>
+
+      {/* Living in the wires — rotating world location */}
+      <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-[var(--bg-surface)]/80 border border-[var(--border-soft)] text-[11px]">
+        <span className="truncate text-[var(--text-secondary)]">
+          <span className="mr-1" aria-hidden="true">
+            {wire.current.emoji}
+          </span>
+          In <strong className="text-[var(--text-primary)]">{wire.current.place}</strong>
+        </span>
+        <span className="text-[10px] text-[var(--text-muted)] shrink-0 tabular-nums">
+          {wire.kmToday.toLocaleString()} km
+        </span>
+      </div>
 
       {/* Energy Bar */}
       <div className="space-y-1">

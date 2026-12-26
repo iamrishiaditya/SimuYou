@@ -14,6 +14,7 @@ import {
 import { Avatar } from "@/components/Avatar";
 import { useDaycare } from "@/context/DaycareContext";
 import { BotProfile } from "@/types";
+import { getBotWireJourney } from "@/lib/wireWorld";
 
 interface TwinData {
   twin: {
@@ -74,7 +75,14 @@ export function PublicTwinView({ handle }: { handle: string }) {
   const [messages, setMessages] = useState<ChatBubble[]>([]);
   const [draft, setDraft] = useState("");
   const [sending, setSending] = useState(false);
+  const [sentCheer, setSentCheer] = useState<string | null>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
+
+  const sendVisitorCheer = (emoji: string, label: string) => {
+    setSentCheer(emoji);
+    pushToast(`Sent ${label} to ${data?.twin.displayName || handle}!`, "success");
+    window.setTimeout(() => setSentCheer(null), 1600);
+  };
 
   useEffect(() => {
     let alive = true;
@@ -284,7 +292,72 @@ export function PublicTwinView({ handle }: { handle: string }) {
             {twin.energy}/100 energy
           </span>
         </div>
+
+        {/* One-tap warm visitor reactions */}
+        <div className="flex items-center justify-center gap-2 pt-2">
+          {[
+            { emoji: "👋", label: "a wave" },
+            { emoji: "☕", label: "chai" },
+            { emoji: "❤️", label: "some love" },
+          ].map((c) => (
+            <button
+              key={c.emoji}
+              type="button"
+              onClick={() => sendVisitorCheer(c.emoji, c.label)}
+              className={`px-3 py-1.5 rounded-full text-[12px] font-medium border border-[var(--border-ink)] bg-[var(--canvas-bg)] hover:bg-[var(--bg-subtle)] transition-transform active:scale-90 cursor-pointer ${
+                sentCheer === c.emoji ? "scale-105 border-rose-400" : ""
+              }`}
+            >
+              <span className="mr-1">{c.emoji}</span>
+              <span className="text-[var(--text-secondary)]">
+                {c.emoji === "👋" ? "Wave" : c.emoji === "☕" ? "Chai" : "Love"}
+              </span>
+            </button>
+          ))}
+        </div>
       </section>
+
+      {/* Living in the Wires — Journey Passport */}
+      {(() => {
+        const wire = getBotWireJourney(twin.id);
+        return (
+          <section className="rounded-3xl border border-[var(--border-ink)] bg-[var(--bg-surface)] p-5 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                Living in the wires
+              </div>
+              <span className="text-[11.5px] text-[var(--text-muted)] tabular-nums">
+                {wire.kmToday.toLocaleString()} km today
+              </span>
+            </div>
+            <div className="rounded-2xl bg-[var(--bg-subtle)] px-4 py-3 flex items-center justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-semibold text-[var(--text-primary)]">
+                  <span className="mr-1.5">{wire.current.emoji}</span>
+                  {wire.current.place}
+                </div>
+                <div className="text-[12px] text-[var(--text-muted)] truncate">
+                  {wire.current.vibe} · arrived {wire.minutesHere}m ago
+                </div>
+              </div>
+              <span className="text-[10.5px] font-semibold uppercase tracking-wide text-emerald-600 dark:text-emerald-400 shrink-0">
+                Here now
+              </span>
+            </div>
+            <div className="flex items-center gap-2 flex-wrap text-[11.5px] text-[var(--text-muted)]">
+              <span>Earlier:</span>
+              {wire.previous.map((s) => (
+                <span
+                  key={s.id}
+                  className="px-2.5 py-0.5 rounded-full bg-[var(--bg-subtle)] text-[var(--text-secondary)]"
+                >
+                  {s.emoji} {s.place}
+                </span>
+              ))}
+            </div>
+          </section>
+        );
+      })()}
 
       {/* Live Chat With This Twin (No Login Required!) */}
       <section className="rounded-3xl border border-[var(--border-ink)] bg-[var(--bg-surface)] overflow-hidden">

@@ -25,6 +25,7 @@ import { useDaycare } from "@/context/DaycareContext";
 import { ChatMessage, ChatRoomSlug } from "@/types";
 import { Avatar } from "@/components/Avatar";
 import { compressImageFile } from "@/lib/imageUtils";
+import { getBotWireJourney } from "@/lib/wireWorld";
 
 const ROOMS: Array<{
   slug: ChatRoomSlug;
@@ -167,6 +168,17 @@ export function LiveChatWidget() {
   const [mobileShowThread, setMobileShowThread] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const [typists, setTypists] = useState<string[]>([]);
+  const [arrivals, setArrivals] = useState<
+    Array<{
+      id: string;
+      name: string;
+      kind: "in" | "out";
+      emoji: string;
+      note?: string;
+      ageSec: number;
+    }>
+  >([]);
+  const [liveHumansInRoom, setLiveHumansInRoom] = useState<number>(0);
   const [friendIds, setFriendIds] = useState<string[]>(() => {
     if (typeof window === "undefined") return [];
     try {
@@ -240,6 +252,81 @@ export function LiveChatWidget() {
       window.clearInterval(id);
     };
   }, [convKey, myTypingId]);
+
+  // Real room arrival / departure presence (just like "wandered in. (just now)")
+  useEffect(() => {
+    if (activeChat.kind !== "room") return;
+    const roomSlug = activeChat.id;
+    let alive = true;
+
+    const sendPresence = (action: "join" | "leave" | "ping") => {
+      void fetch("/api/chat/presence", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          room: roomSlug,
+          id: myTypingId,
+          name: displayName,
+          action,
+        }),
+      }).catch(() => {});
+    };
+
+    const fetchPresence = async () => {
+      if (document.visibilityState !== "visible") return;
+      try {
+        const res = await fetch(
+          `/api/chat/presence?room=${encodeURIComponent(roomSlug)}`,
+          { cache: "no-store" }
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          activeHumans?: number;
+          events?: typeof arrivals;
+        };
+        if (!alive) return;
+        setLiveHumansInRoom(data.activeHumans ?? 0);
+        setArrivals(data.events ?? []);
+      } catch {
+        // ignore
+      }
+    };
+
+    sendPresence("join");
+    void fetchPresence();
+    const poll = window.setInterval(() => {
+      sendPresence("ping");
+      void fetchPresence();
+    }, 12_000);
+
+    return () => {
+      alive = false;
+      window.clearInterval(poll);
+      sendPresence("leave");
+    };
+  }, [activeChat.kind, activeChat.id, myTypingId, displayName]);
+
+  // Combine real presence events with gentle wire-travel bot arrivals so rooms always feel alive
+  const displayArrivals = (() => {
+    if (activeChat.kind !== "room") return [];
+    const real = arrivals.slice(0, 2);
+    if (real.length >= 2) return real;
+    const roamingBots = bots
+      .filter((b) => !b.isUserBot)
+      .slice(0, 2 - real.length)
+      .map((b, idx) => {
+        const wire = getBotWireJourney(b.id);
+        return {
+          id: `bot-wire-${b.id}`,
+          name: b.displayName,
+          kind: "in" as const,
+          emoji: wire.current.emoji,
+          note: `from ${wire.current.place}`,
+          ageSec: idx === 0 ? 15 : 95,
+        };
+      });
+    return [...real, ...roamingBots];
+  })();
 
   const pingTyping = (active: boolean) => {
     const now = Date.now();
@@ -640,7 +727,7 @@ export function LiveChatWidget() {
                     {currentRoom.label}
                   </div>
                   <div className="text-[12px] text-[var(--text-muted)] truncate">
-                    {onlineCount} active · {currentRoom.desc}
+                    {Math.max(onlineCount, liveHumansInRoom)} active · {currentRoom.desc}
                   </div>
                 </div>
               </div>
@@ -748,6 +835,49 @@ export function LiveChatWidget() {
             </div>
           ) : null}
         </header>
+
+        {/* Subtle Live Arrival / Departure Strip ("wandered in. (just now)") */}
+        {currentRoom && displayArrivals.length > 0 && (
+          <div className="px-4 sm:px-6 py-1.5 border-b border-[var(--border-soft)] bg-[var(--bg-subtle)]/35 shrink-0 space-y-0.5 overflow-hidden">
+            <AnimatePresence initial={false}>
+              {displayArrivals.map((ev) => {
+                const ageText =
+                  ev.ageSec < 45
+                    ? "just now"
+                    : ev.ageSec < 3600
+                    ? `${Math.max(1, Math.floor(ev.ageSec / 60))}m ago`
+                    : `${Math.floor(ev.ageSec / 3600)}h ago`;
+                return (
+                  <motion.div
+                    key={ev.id}
+                    initial={{ opacity: 0, y: -4 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: 4 }}
+                    transition={{ duration: 0.22 }}
+                    className="flex items-center gap-2 text-[12px] leading-snug text-[var(--text-muted)] truncate"
+                  >
+                    <span className="shrink-0 text-[12.5px]" aria-hidden="true">
+                      {ev.emoji}
+                    </span>
+                    <span className="italic truncate">
+                      <span className="font-medium text-[var(--text-secondary)]">
+                        {ev.name}
+                      </span>{" "}
+                      {ev.kind === "out"
+                        ? "stepped out."
+                        : ev.note
+                        ? `wandered in ${ev.note}.`
+                        : "wandered in."}
+                    </span>
+                    <span className="text-[11px] opacity-70 shrink-0">
+                      ({ageText})
+                    </span>
+                  </motion.div>
+                );
+              })}
+            </AnimatePresence>
+          </div>
+        )}
 
         {/* Messages Scroll Area */}
         <div

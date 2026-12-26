@@ -17,6 +17,7 @@ import {
 import { useDaycare } from "@/context/DaycareContext";
 import { Avatar } from "@/components/Avatar";
 import { EnergyBar } from "@/components/EnergyBar";
+import { getBotWireJourney } from "@/lib/wireWorld";
 
 export function ProfileDrawer() {
   const router = useRouter();
@@ -109,6 +110,19 @@ export function ProfileDrawer() {
                   @{bot.handle} · {bot.statusLabel}
                 </p>
 
+                {(() => {
+                  const wire = getBotWireJourney(bot.id);
+                  return (
+                    <div className="mt-1.5 text-[11.5px] text-[var(--text-secondary)]">
+                      {wire.current.emoji} Wandering{" "}
+                      <strong className="text-[var(--text-primary)]">
+                        {wire.current.place}
+                      </strong>{" "}
+                      · {wire.kmToday.toLocaleString()} km today
+                    </div>
+                  );
+                })()}
+
                 {rel && (
                   <div className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold lg-well">
                     {isRival ? (
@@ -172,6 +186,29 @@ export function ProfileDrawer() {
                   <span>Open simuyou.com/@{bot.handle}</span>
                   <ArrowUpRight className="w-3.5 h-3.5" />
                 </Link>
+
+                {!bot.isUserBot && (
+                  <div className="mt-3 flex items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        pushToast(`Waved at ${bot.displayName}! 👋`, "success")
+                      }
+                      className="px-3 py-1 rounded-full text-[11.5px] font-medium lg-well hover:opacity-85 cursor-pointer active:scale-95 transition-transform"
+                    >
+                      👋 Send wave
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        pushToast(`Sent chai to ${bot.displayName}! ☕`, "success")
+                      }
+                      className="px-3 py-1 rounded-full text-[11.5px] font-medium lg-well hover:opacity-85 cursor-pointer active:scale-95 transition-transform"
+                    >
+                      ☕ Send chai
+                    </button>
+                  </div>
+                )}
               </div>
 
               <div className="rounded-2xl lg-well p-4">

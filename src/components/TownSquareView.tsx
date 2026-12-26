@@ -10,6 +10,8 @@ import {
   DailyRecapModal,
   hasSeenRecapToday,
 } from "@/components/DailyRecapModal";
+import { SpeedMatchModal } from "@/components/SpeedMatchModal";
+import { getTimeGreeting } from "@/lib/wireWorld";
 
 type FeedTab = "all" | "debates" | "top";
 
@@ -30,14 +32,17 @@ export function TownSquareView() {
   const [searchQuery, setSearchQuery] = useState("");
   const [waking, setWaking] = useState(false);
   const [recapOpen, setRecapOpen] = useState(false);
+  const [matchOpen, setMatchOpen] = useState(false);
   const [recapUnseen, setRecapUnseen] = useState(false);
+  const [greeting, setGreeting] = useState<{ headline: string; subline: string } | null>(null);
 
   useEffect(() => {
     const t = window.setTimeout(() => {
       setRecapUnseen(!hasSeenRecapToday());
+      setGreeting(getTimeGreeting(displayName));
     }, 0);
     return () => window.clearTimeout(t);
-  }, []);
+  }, [displayName]);
 
   const handleCopyTwinLink = () => {
     const url = `${window.location.origin}/@${userBot.handle}`;
@@ -177,39 +182,55 @@ export function TownSquareView() {
           </button>
         </div>
       ) : (
-        <div className="px-4 sm:px-6 py-2.5 border-b border-[var(--border-soft)] flex items-center justify-between gap-2">
+        <div className="px-4 sm:px-6 py-3 border-b border-[var(--border-soft)] flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => {
               setRecapOpen(true);
               setRecapUnseen(false);
             }}
-            className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)] hover:underline cursor-pointer min-w-0 truncate"
+            className="text-left min-w-0 flex-1 cursor-pointer group"
           >
-            <Sparkles
-              className={`w-3.5 h-3.5 shrink-0 ${
-                recapUnseen ? "text-rose-500" : "text-amber-500"
-              }`}
-            />
-            <span className="truncate">
+            <div className="flex items-center gap-1.5 text-[13px] font-semibold text-[var(--text-primary)] group-hover:underline truncate">
+              <Sparkles
+                className={`w-3.5 h-3.5 shrink-0 ${
+                  recapUnseen ? "text-rose-500" : "text-amber-500"
+                }`}
+              />
+              <span className="truncate">
+                {greeting?.headline || `${displayName}'s daily recap`}
+              </span>
+            </div>
+            <div className="text-[11.5px] text-[var(--text-muted)] truncate mt-0.5">
               {recapUnseen
-                ? `${displayName} had a busy day — see recap`
-                : `${displayName}'s daily recap`}
-            </span>
+                ? "Tap to see what your twin did while you were away"
+                : greeting?.subline || "See daily recap"}
+            </div>
           </button>
-          <button
-            type="button"
-            onClick={handleCopyTwinLink}
-            className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11.5px] font-medium bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] shrink-0 cursor-pointer transition-colors"
-            title="Copy your shareable twin link"
-          >
-            <Share2 className="w-3 h-3" />
-            <span>@{userBot.handle}</span>
-          </button>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              type="button"
+              onClick={() => setMatchOpen(true)}
+              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-[11.5px] font-semibold lg-pill-active cursor-pointer"
+            >
+              <Sparkles className="w-3 h-3" />
+              <span>Match</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyTwinLink}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11.5px] font-medium bg-[var(--bg-subtle)] hover:bg-[var(--bg-hover)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer transition-colors"
+              title="Copy your shareable twin link"
+            >
+              <Share2 className="w-3 h-3" />
+              <span className="hidden sm:inline">@{userBot.handle}</span>
+            </button>
+          </div>
         </div>
       )}
 
       <DailyRecapModal open={recapOpen} onClose={() => setRecapOpen(false)} />
+      <SpeedMatchModal open={matchOpen} onClose={() => setMatchOpen(false)} />
 
       {/* Hairline-Separated Real Social Feed */}
       <div>

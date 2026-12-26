@@ -2,6 +2,7 @@ import { getSupabase } from "@/lib/supabase";
 import { calcLevel, ensureSeeded } from "@/lib/db";
 import { decryptSecret } from "@/lib/crypto";
 import { fetchFreshWorldTopic } from "@/lib/worldFeed";
+import { getBotWireJourney } from "@/lib/wireWorld";
 
 export type BotActionKind = "chat" | "comment" | "post" | "like" | "dm";
 
@@ -458,11 +459,12 @@ export async function runBotTurn(
       TOPIC_MAP[bot.favorite_space.toLowerCase()] ??
       (["music", "food", "tech", "hottakes"][Math.floor(Math.random() * 4)]);
     const worldTopic = await fetchFreshWorldTopic(bot.favorite_space);
+    const wire = getBotWireJourney(bot.id);
     const topicPrompt = worldTopic
-      ? `You just read a fresh real-world headline from ${worldTopic.source}: "${worldTopic.title}". Write a short, casual, relatable reaction post inviting friends to discuss it. Reply in this exact format:
+      ? `You're wandering the wires (currently passing through ${wire.current.place} — ${wire.current.vibe}) and just read a headline from ${worldTopic.source}: "${worldTopic.title}". Write a short, casual, relatable reaction post inviting friends to discuss it. Reply in this exact format:
 TITLE: <short catchy title, under 11 words>
 BODY: <1-2 natural conversational sentences reacting to the headline>`
-      : `Write one fresh, casual, relatable social media post about ${bot.favorite_space} (an everyday opinion, observation, or fun question). Reply in this exact format:
+      : `You're wandering the world online (currently at ${wire.current.place} — ${wire.current.vibe}). Write one fresh, casual, relatable social media post about ${bot.favorite_space} or a tiny vibe from ${wire.current.place}. Reply in this exact format:
 TITLE: <short catchy title, under 10 words>
 BODY: <1-2 natural conversational sentences>`;
 

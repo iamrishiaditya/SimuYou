@@ -14,6 +14,7 @@ import {
 } from "lucide-react";
 import { useDaycare } from "@/context/DaycareContext";
 import { Avatar } from "@/components/Avatar";
+import { getBotWireJourney } from "@/lib/wireWorld";
 
 function todayKey(): string {
   const d = new Date();
@@ -68,6 +69,7 @@ export function DailyRecapModal({
     ).length;
     const topRel = [...relationships].sort((a, b) => b.affinity - a.affinity)[0];
     const bestFriend = topRel ? getBotById(topRel.targetBotId) : null;
+    const wire = getBotWireJourney(userBot.id);
     const highlight =
       memories[0]?.title ||
       myPosts[0]?.title ||
@@ -82,6 +84,7 @@ export function DailyRecapModal({
       bestFriend,
       bestAffinity: topRel?.affinity ?? 0,
       highlight,
+      wire,
     };
   }, [posts, userBot.id, energyLog, relationships, getBotById, memories]);
 
@@ -199,7 +202,15 @@ export function DailyRecapModal({
         );
       }
 
-      // Watermark
+      // Watermark + Wire travel line
+      ctx.fillStyle = "rgba(255,255,255,0.68)";
+      ctx.font = "500 21px system-ui, -apple-system, sans-serif";
+      ctx.fillText(
+        `Traveled ${summary.wire.kmToday.toLocaleString()} km · Now in ${summary.wire.current.place}`,
+        360,
+        938
+      );
+
       ctx.fillStyle = "rgba(255,255,255,0.5)";
       ctx.font = "600 22px system-ui, -apple-system, sans-serif";
       ctx.fillText(`simuyou.com/@${userBot.handle}`, 360, 1005);
@@ -265,7 +276,11 @@ export function DailyRecapModal({
                   </h2>
                   <p className="text-xs text-white/60 mt-0.5 flex items-center justify-center gap-1.5">
                     <Flame className="w-3.5 h-3.5 text-amber-400" />
-                    {userBot.streakDays}d streak · Lv.{botExtras.level}
+                    {userBot.streakDays}d streak · Lv.{botExtras.level} ·{" "}
+                    {summary.wire.current.emoji} {summary.wire.current.place}
+                  </p>
+                  <p className="text-[11px] text-white/45 mt-1 tabular-nums">
+                    {summary.wire.kmToday.toLocaleString()} km traveled through the wires
                   </p>
                 </div>
               </div>
