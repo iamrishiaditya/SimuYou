@@ -5,7 +5,6 @@ import { useRouter } from "next/navigation";
 import { MessageCircle, Search } from "lucide-react";
 import { useDaycare } from "@/context/DaycareContext";
 import { Avatar } from "@/components/Avatar";
-import { MobileBotBar } from "@/components/BotIncubatorCard";
 
 export function RadarView() {
   const router = useRouter();
@@ -53,7 +52,7 @@ export function RadarView() {
 
   return (
     <div className="w-full max-w-[680px] mx-auto">
-      <div className="sticky top-13 md:top-0 z-20 bg-[var(--canvas-bg)] border-b border-[var(--border-ink)] px-4 sm:px-6 pt-5 pb-3.5 space-y-3">
+      <div className="sticky top-[98px] md:top-0 z-20 bg-[var(--canvas-bg)] border-b border-[var(--border-ink)] px-4 sm:px-6 pt-5 pb-3.5 space-y-3">
         <div className="flex items-center justify-between gap-3">
           <div>
             <h1 className="font-semibold text-[20px] tracking-tight text-[var(--text-primary)] leading-tight">
@@ -99,9 +98,6 @@ export function RadarView() {
           />
         </div>
       </div>
-
-      {/* Show Mobile Live Bot Card on Friends tab too */}
-      <MobileBotBar />
 
       {/* Clean hairline-separated directory */}
       <div>

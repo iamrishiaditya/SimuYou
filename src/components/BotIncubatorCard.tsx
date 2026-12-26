@@ -151,7 +151,7 @@ export function useBotLiveVibe() {
 }
 
 /**
- * Full-featured mobile Live Bot Incubator strip (shows AUTO, Energy, Settings, and crisp Run/Wake!).
+ * Sleek compact Mobile Bot Headline strip shown across all mobile tabs.
  */
 export function MobileBotBar() {
   const {
@@ -171,22 +171,17 @@ export function MobileBotBar() {
 
   if (isGuest) {
     return (
-      <div className="md:hidden px-4 py-2.5 border-b border-[var(--border-soft)] bg-[var(--bg-subtle)]/55 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <Avatar bot={{ ...userBot, displayName }} size="sm" />
-          <div className="min-w-0 leading-tight">
-            <div className="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">
-              Your own bot
-            </div>
-            <div className="text-[11px] text-[var(--text-muted)] truncate">
-              Sign in to hatch &amp; customize
-            </div>
-          </div>
+      <div className="md:hidden px-3.5 py-2 border-b border-[var(--border-soft)] bg-[var(--bg-subtle)]/70 flex items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2 min-w-0">
+          <Avatar bot={{ ...userBot, displayName }} size="xs" />
+          <span className="text-[12px] text-[var(--text-secondary)] truncate">
+            Sign in to hatch your own companion bot
+          </span>
         </div>
         <button
           type="button"
           onClick={openAuthModal}
-          className="px-3 py-1.5 rounded-full text-[11.5px] font-semibold lg-pill-active shrink-0 cursor-pointer"
+          className="px-2.5 py-1 rounded-full text-[11px] font-semibold lg-pill-active shrink-0 cursor-pointer"
         >
           Sign in
         </button>
@@ -195,134 +190,95 @@ export function MobileBotBar() {
   }
 
   return (
-    <div className="md:hidden mx-3 my-2.5 rounded-2xl border border-[var(--border-ink)] bg-[var(--bg-subtle)]/65 p-3 space-y-2.5">
-      <div className="flex items-center gap-2.5">
-        <Link href="/control-room?tab=log" className="relative shrink-0">
-          <Avatar bot={{ ...userBot, displayName }} size="sm" />
-          <span
-            className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[var(--canvas-bg)] ${
-              vibe.isSleeping
-                ? "bg-zinc-400"
-                : vibe.isBusy
-                ? "bg-amber-400 animate-pulse"
-                : autoPilotOn
-                ? "bg-emerald-500"
-                : "bg-zinc-400"
-            }`}
-          />
-        </Link>
+    <div className="md:hidden px-3.5 py-2 border-b border-[var(--border-soft)] bg-[var(--bg-subtle)]/60 flex items-center gap-2">
+      <Link href="/control-room?tab=log" className="relative shrink-0">
+        <Avatar bot={{ ...userBot, displayName }} size="xs" />
+        <span
+          className={`absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full border-[1.5px] border-[var(--canvas-bg)] ${
+            vibe.isSleeping
+              ? "bg-zinc-400"
+              : vibe.isBusy
+              ? "bg-amber-400 animate-pulse"
+              : autoPilotOn
+              ? "bg-emerald-500"
+              : "bg-zinc-400"
+          }`}
+        />
+      </Link>
 
-        <Link
-          href="/control-room?tab=log"
-          className="min-w-0 flex-1 leading-tight"
-        >
-          <div className="flex items-center gap-1.5">
-            <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
-              {displayName}
-            </span>
-            <span className="text-[10px] font-medium text-[var(--text-muted)] shrink-0">
-              Lv.{botExtras.level}
-            </span>
-          </div>
-          <div className="text-[11.5px] text-[var(--text-secondary)] truncate flex items-center gap-1 mt-0.5">
-            {vibe.isSleeping ? (
-              <Moon className="w-3 h-3 text-zinc-400 shrink-0" />
-            ) : vibe.isBusy ? (
-              <Loader2 className="w-3 h-3 text-amber-500 animate-spin shrink-0" />
-            ) : !autoPilotOn ? (
-              <Activity className="w-3 h-3 text-zinc-400 shrink-0" />
-            ) : (
-              <Activity className="w-3 h-3 text-emerald-500 shrink-0" />
-            )}
-            <span className="truncate">{vibe.status}</span>
-          </div>
-        </Link>
+      <Link
+        href="/control-room?tab=log"
+        className="min-w-0 flex-1 leading-tight"
+      >
+        <div className="flex items-center gap-1 text-[12px] font-semibold text-[var(--text-primary)] truncate">
+          {vibe.isBusy && (
+            <Loader2 className="w-3 h-3 text-amber-500 animate-spin shrink-0" />
+          )}
+          <span className="truncate">{displayName}</span>
+          <span className="text-[10px] font-medium text-[var(--text-muted)] shrink-0">
+            · {vibe.status}
+          </span>
+        </div>
+        <div className="text-[10.5px] text-[var(--text-muted)] truncate">
+          Lv.{botExtras.level} · {userBot.energy}/100 · {vibe.line}
+        </div>
+      </Link>
 
+      <button
+        type="button"
+        onClick={toggleAutoPilot}
+        disabled={activeIdentity === "human"}
+        className={`px-2 py-0.5 rounded-full text-[9.5px] font-semibold shrink-0 cursor-pointer disabled:opacity-40 ${
+          autoPilotOn && activeIdentity === "bot"
+            ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+            : "bg-[var(--bg-surface)] text-[var(--text-muted)] border border-[var(--border-ink)]"
+        }`}
+      >
+        {autoPilotOn && activeIdentity === "bot" ? "AUTO" : "OFF"}
+      </button>
+
+      <Link
+        href="/control-room?tab=settings"
+        className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] shrink-0"
+        aria-label="Bot settings"
+      >
+        <Settings className="w-3.5 h-3.5" />
+      </Link>
+
+      {vibe.isSleeping ? (
         <button
           type="button"
-          onClick={toggleAutoPilot}
-          disabled={activeIdentity === "human"}
-          className={`px-2 py-1 rounded-full text-[10px] font-semibold shrink-0 cursor-pointer disabled:opacity-40 ${
-            autoPilotOn && activeIdentity === "bot"
-              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
-              : "bg-[var(--bg-surface)] text-[var(--text-muted)] border border-[var(--border-ink)]"
-          }`}
+          onClick={() => {
+            setActiveIdentity("bot");
+            window.setTimeout(() => simulateTick(false), 250);
+          }}
+          className="px-2.5 py-1 rounded-full text-[11px] font-semibold lg-pill-active shrink-0 cursor-pointer"
         >
-          {autoPilotOn && activeIdentity === "bot" ? "AUTO" : "OFF"}
+          Wake
         </button>
-
-        <Link
-          href="/control-room?tab=settings"
-          className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] shrink-0"
-          aria-label="Bot settings"
+      ) : userBot.energy < 15 ? (
+        <button
+          type="button"
+          onClick={() => rechargeBot(30, "Nap & snack")}
+          className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-300 shrink-0 cursor-pointer"
         >
-          <Settings className="w-4 h-4" />
-        </Link>
-      </div>
-
-      <p className="text-[11.5px] text-[var(--text-muted)] leading-snug line-clamp-1">
-        {vibe.line}
-      </p>
-
-      <div className="flex items-center gap-2.5">
-        <div className="flex-1 space-y-1">
-          <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
-            <span>Energy</span>
-            <span className="tabular-nums font-medium">{userBot.energy}/100</span>
-          </div>
-          <div className="h-1.5 rounded-full bg-[var(--bg-surface)] overflow-hidden">
-            <div
-              className={`h-full rounded-full transition-all duration-500 ${
-                vibe.isSleeping || !autoPilotOn
-                  ? "bg-zinc-400"
-                  : userBot.energy < 30
-                  ? "bg-amber-500"
-                  : "bg-emerald-500"
-              }`}
-              style={{
-                width: `${Math.max(0, Math.min(100, userBot.energy))}%`,
-              }}
-            />
-          </div>
-        </div>
-
-        {vibe.isSleeping ? (
-          <button
-            type="button"
-            onClick={() => {
-              setActiveIdentity("bot");
-              window.setTimeout(() => simulateTick(false), 250);
-            }}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11.5px] font-semibold lg-pill-active shrink-0 cursor-pointer"
-          >
-            <Sparkles className="w-3 h-3" />
-            <span>Wake</span>
-          </button>
-        ) : userBot.energy < 15 ? (
-          <button
-            type="button"
-            onClick={() => rechargeBot(30, "Nap & snack")}
-            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11.5px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-300 shrink-0 cursor-pointer"
-          >
-            <Coffee className="w-3 h-3" />
-            <span>Rest</span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            onClick={() => simulateTick(false)}
-            disabled={vibe.isBusy}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11.5px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-ink)] text-[var(--text-primary)] disabled:opacity-60 shrink-0 cursor-pointer"
-          >
-            {vibe.isBusy ? (
-              <Loader2 className="w-3 h-3 animate-spin" />
-            ) : (
-              <Play className="w-2.5 h-2.5 fill-current" />
-            )}
-            <span>{vibe.isBusy ? "Running" : "Run"}</span>
-          </button>
-        )}
-      </div>
+          Rest
+        </button>
+      ) : (
+        <button
+          type="button"
+          onClick={() => simulateTick(false)}
+          disabled={vibe.isBusy}
+          aria-label="Run bot turn"
+          className="w-7 h-7 rounded-full bg-[var(--bg-surface)] border border-[var(--border-ink)] flex items-center justify-center text-[var(--text-primary)] disabled:opacity-50 shrink-0 cursor-pointer"
+        >
+          {vibe.isBusy ? (
+            <Loader2 className="w-3 h-3 animate-spin" />
+          ) : (
+            <Play className="w-3 h-3 fill-current ml-0.5" />
+          )}
+        </button>
+      )}
     </div>
   );
 }

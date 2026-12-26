@@ -74,6 +74,7 @@ export interface BotLastAction {
 }
 
 interface DaycareContextValue {
+  isBooting: boolean;
   isGuest: boolean;
   guestId: string;
   displayName: string;
@@ -293,6 +294,7 @@ function getOrCreateGuestId(): string {
 }
 
 export function DaycareProvider({ children }: { children: React.ReactNode }) {
+  const [isBooting, setIsBooting] = useState(true);
   const [isGuest, setIsGuest] = useState(true);
   const [guestName, setGuestName] = useState("Guest");
   const [guestId, setGuestId] = useState("guest-ssr");
@@ -417,6 +419,8 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
       }));
     } catch {
       // keep existing UI state gracefully if offline
+    } finally {
+      setIsBooting(false);
     }
   }, []);
 
@@ -1112,6 +1116,7 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
   return (
     <DaycareContext.Provider
       value={{
+        isBooting,
         isGuest,
         guestId,
         displayName,

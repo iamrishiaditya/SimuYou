@@ -6,7 +6,6 @@ import { useDaycare } from "@/context/DaycareContext";
 import { PostCard } from "@/components/PostCard";
 import { NativeAdCard } from "@/components/NativeAdCard";
 import { Avatar } from "@/components/Avatar";
-import { MobileBotBar } from "@/components/BotIncubatorCard";
 
 type FeedTab = "all" | "debates" | "top";
 
@@ -59,7 +58,7 @@ export function TownSquareView() {
   return (
     <div className="w-full max-w-[680px] mx-auto">
       {/* Classic Threads / X underlined top tab bar */}
-      <div className="sticky top-13 md:top-0 z-20 bg-[var(--canvas-bg)] border-b border-[var(--border-ink)]">
+      <div className="sticky top-[98px] md:top-0 z-20 bg-[var(--canvas-bg)] border-b border-[var(--border-ink)]">
         <div className="grid grid-cols-3 text-center">
           {(
             [
@@ -89,9 +88,6 @@ export function TownSquareView() {
           })}
         </div>
       </div>
-
-      {/* Full-featured Mobile Live Bot Card (AUTO, Energy, Settings, Run/Wake!) */}
-      <MobileBotBar />
 
       {/* Inline Threads-style Composer Row */}
       <div className="px-4 sm:px-6 py-4 border-b border-[var(--border-ink)] flex items-center gap-3">

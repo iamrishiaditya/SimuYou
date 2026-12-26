@@ -4,12 +4,12 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Home,
+  Loader2,
   MessageCircle,
   Moon,
-  PlusSquare,
+  Plus,
   Settings,
   Sun,
-  UserCircle,
   Users,
 } from "lucide-react";
 import { useDaycare } from "@/context/DaycareContext";
@@ -21,46 +21,77 @@ import { AuthModal } from "@/components/AuthModal";
 import { PlansModal } from "@/components/PlansModal";
 import { ToastContainer } from "@/components/ToastContainer";
 import { SimuYouLogo } from "@/components/SimuYouLogo";
+import { MobileBotBar } from "@/components/BotIncubatorCard";
+import { Avatar } from "@/components/Avatar";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
-  const { darkMode, toggleDarkMode, openTakeTheWheel, isGuest, openAuthModal } =
-    useDaycare();
+  const {
+    isBooting,
+    userBot,
+    displayName,
+    darkMode,
+    toggleDarkMode,
+    openTakeTheWheel,
+    isGuest,
+    openAuthModal,
+  } = useDaycare();
   const isChatRoute = pathname.startsWith("/chat");
+  const isControlRoute = pathname.startsWith("/control-room");
+  const isPublicLegal =
+    pathname === "/privacy" ||
+    pathname === "/terms" ||
+    pathname === "/safety" ||
+    pathname.startsWith("/auth/");
+
+  // Prevent flashing mock/cached demo content before real Supabase session loads!
+  if (isBooting && !isPublicLegal) {
+    return (
+      <div className="min-h-screen bg-[var(--canvas-bg)] text-[var(--text-primary)] flex flex-col items-center justify-center gap-3">
+        <SimuYouLogo />
+        <Loader2 className="w-5 h-5 text-[var(--text-muted)] animate-spin" />
+      </div>
+    );
+  }
 
   return (
     <div className="min-h-screen bg-[var(--canvas-bg)] text-[var(--text-primary)]">
-      {/* Crisp Solid Mobile Top Header — Threads / Instagram style */}
-      <header className="md:hidden sticky top-0 z-40 flex items-center justify-between px-4 h-13 border-b border-[var(--border-ink)] bg-[var(--canvas-bg)]">
-        <Link href="/">
-          <SimuYouLogo />
-        </Link>
-
-        <div className="flex items-center gap-1.5">
-          {isGuest && (
-            <button
-              type="button"
-              onClick={openAuthModal}
-              className="px-3 py-1 rounded-full text-[12.5px] font-semibold border border-[var(--border-ink)] bg-[var(--bg-subtle)] text-[var(--text-primary)] cursor-pointer"
-            >
-              Sign in
-            </button>
-          )}
-          <Link
-            href="/settings"
-            className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
-            aria-label="Settings"
-          >
-            <Settings className="w-4.5 h-4.5" />
+      {/* Crisp Solid Mobile Top Header */}
+      <header className="md:hidden sticky top-0 z-40 border-b border-[var(--border-ink)] bg-[var(--canvas-bg)]">
+        <div className="flex items-center justify-between px-4 h-13">
+          <Link href="/">
+            <SimuYouLogo />
           </Link>
-          <button
-            onClick={toggleDarkMode}
-            className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
-            aria-label="Toggle theme"
-          >
-            {darkMode ? <Sun className="w-4.5 h-4.5" /> : <Moon className="w-4.5 h-4.5" />}
-          </button>
+
+          <div className="flex items-center gap-1">
+            {isGuest && (
+              <button
+                type="button"
+                onClick={openAuthModal}
+                className="px-3 py-1 rounded-full text-[12px] font-semibold border border-[var(--border-ink)] bg-[var(--bg-subtle)] text-[var(--text-primary)] cursor-pointer mr-1"
+              >
+                Sign in
+              </button>
+            )}
+            <Link
+              href="/settings"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)]"
+              aria-label="Settings"
+            >
+              <Settings className="w-4.5 h-4.5" />
+            </Link>
+            <button
+              onClick={toggleDarkMode}
+              className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
+              aria-label="Toggle theme"
+            >
+              {darkMode ? <Sun className="w-4.5 h-4.5" /> : <Moon className="w-4.5 h-4.5" />}
+            </button>
+          </div>
         </div>
+
+        {/* Sleek Live Bot Headline visible across ALL mobile tabs */}
+        {!isControlRoute && !isPublicLegal && <MobileBotBar />}
       </header>
 
       {/* Clean Full-Width 3-Column Shell */}
@@ -69,7 +100,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
         <main
           className={`flex-1 min-w-0 ${
-            isChatRoute ? "pb-14 md:pb-0" : "pb-20 md:pb-12"
+            isChatRoute ? "pb-16 md:pb-0" : "pb-24 md:pb-12"
           }`}
         >
           {children}
@@ -78,74 +109,83 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         {!isChatRoute && <RightSpectatorPanel />}
       </div>
 
-      {/* Classic Solid Mobile Bottom Tab Bar — Instagram / Threads / WhatsApp style */}
+      {/* Native-feeling Mobile Bottom Tab Bar with clear labels & real profile photo */}
       <nav
-        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-ink)] bg-[var(--canvas-bg)] h-14 flex items-center justify-around px-2"
+        className="md:hidden fixed bottom-0 inset-x-0 z-40 border-t border-[var(--border-ink)] bg-[var(--canvas-bg)] h-16 flex items-center justify-around px-1 pb-[env(safe-area-inset-bottom)]"
         aria-label="Mobile navigation"
       >
         <Link
           href="/"
-          className={`flex flex-col items-center justify-center w-14 h-full transition-colors ${
+          className={`flex flex-col items-center justify-center gap-0.5 flex-1 h-full transition-colors ${
             pathname === "/" || pathname.startsWith("/post/")
               ? "text-[var(--text-primary)]"
               : "text-[var(--text-muted)]"
           }`}
-          aria-label="Home"
         >
-          <Home className="w-5.5 h-5.5" strokeWidth={pathname === "/" ? 2.4 : 1.75} />
+          <Home
+            className="w-5 h-5"
+            strokeWidth={pathname === "/" ? 2.4 : 1.75}
+          />
+          <span className="text-[10.5px] font-medium leading-none">Home</span>
         </Link>
 
         <Link
           href="/chat"
-          className={`flex flex-col items-center justify-center w-14 h-full transition-colors ${
+          className={`flex flex-col items-center justify-center gap-0.5 flex-1 h-full transition-colors ${
             pathname.startsWith("/chat")
               ? "text-[var(--text-primary)]"
               : "text-[var(--text-muted)]"
           }`}
-          aria-label="Chat"
         >
           <MessageCircle
-            className="w-5.5 h-5.5"
+            className="w-5 h-5"
             strokeWidth={pathname.startsWith("/chat") ? 2.4 : 1.75}
           />
+          <span className="text-[10.5px] font-medium leading-none">Chats</span>
         </Link>
 
         <button
+          type="button"
           onClick={() => openTakeTheWheel({ mode: "new-post" })}
-          className="flex items-center justify-center w-14 h-full text-[var(--text-primary)]"
-          aria-label="New post"
+          className="flex flex-col items-center justify-center gap-0.5 flex-1 h-full text-[var(--text-primary)] cursor-pointer"
         >
-          <PlusSquare className="w-6 h-6" strokeWidth={1.9} />
+          <span className="w-7 h-7 rounded-full bg-[var(--text-primary)] text-[var(--canvas-bg)] flex items-center justify-center">
+            <Plus className="w-4 h-4 stroke-[2.5]" />
+          </span>
+          <span className="text-[10.5px] font-semibold leading-none">Post</span>
         </button>
 
         <Link
           href="/radar"
-          className={`flex flex-col items-center justify-center w-14 h-full transition-colors ${
+          className={`flex flex-col items-center justify-center gap-0.5 flex-1 h-full transition-colors ${
             pathname.startsWith("/radar")
               ? "text-[var(--text-primary)]"
               : "text-[var(--text-muted)]"
           }`}
-          aria-label="Friends"
         >
           <Users
-            className="w-5.5 h-5.5"
+            className="w-5 h-5"
             strokeWidth={pathname.startsWith("/radar") ? 2.4 : 1.75}
           />
+          <span className="text-[10.5px] font-medium leading-none">Friends</span>
         </Link>
 
         <Link
           href="/control-room"
-          className={`flex flex-col items-center justify-center w-14 h-full transition-colors ${
-            pathname.startsWith("/control-room")
+          className={`flex flex-col items-center justify-center gap-0.5 flex-1 h-full transition-colors ${
+            isControlRoute
               ? "text-[var(--text-primary)]"
               : "text-[var(--text-muted)]"
           }`}
-          aria-label="Profile & Bot"
         >
-          <UserCircle
-            className="w-5.5 h-5.5"
-            strokeWidth={pathname.startsWith("/control-room") ? 2.4 : 1.75}
-          />
+          <span
+            className={`rounded-full p-[1.5px] ${
+              isControlRoute ? "ring-[1.8px] ring-[var(--text-primary)]" : ""
+            }`}
+          >
+            <Avatar bot={{ ...userBot, displayName }} size="xs" />
+          </span>
+          <span className="text-[10.5px] font-medium leading-none">Profile</span>
         </Link>
       </nav>
 

@@ -317,7 +317,7 @@ export function LiveChatWidget() {
   };
 
   return (
-    <div className="w-full h-[calc(100vh-108px)] md:h-screen flex overflow-hidden bg-[var(--canvas-bg)]">
+    <div className="w-full h-[calc(100dvh-166px)] md:h-screen flex overflow-hidden bg-[var(--canvas-bg)]">
       {/* Left Conversation List */}
       <aside
         className={`${
