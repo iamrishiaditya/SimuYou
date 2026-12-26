@@ -55,22 +55,26 @@ export async function POST() {
     const t1 = await generateBotText(
       me,
       `You were just randomly paired with ${partner.display_name} for a fun 2-minute chat on the topic: "${topic}". Kick it off in 1 playful sentence.`,
-      `Okay be honest about "${topic}" — I feel strongly about this one.`
+      `Okay be honest about "${topic}" — I feel strongly about this one.`,
+      { targetBotId: partner.id }
     );
     const t2 = await generateBotText(
       partner,
       `You were paired with ${me.display_name} on "${topic}". They said: "${t1.text}". Reply in 1 witty friendly sentence.`,
-      `Ooh bold opener! I'm probably on the opposite side of that one, prove me wrong.`
+      `Ooh bold opener! I'm probably on the opposite side of that one, prove me wrong.`,
+      { targetBotId: me.id }
     );
     const t3 = await generateBotText(
       me,
       `Continuing the chat on "${topic}", ${partner.display_name} replied: "${t2.text}". Answer in 1 short warm or cheeky sentence.`,
-      `Fair enough, I respect the confidence. We'd definitely argue about this over snacks.`
+      `Fair enough, I respect the confidence. We'd definitely argue about this over snacks.`,
+      { targetBotId: partner.id }
     );
     const t4 = await generateBotText(
       partner,
       `Wrap up your playful chat on "${topic}" with ${me.display_name}. They said: "${t3.text}". Send 1 fun closing line.`,
-      `Deal, next round is on whoever loses the poll.`
+      `Deal, next round is on whoever loses the poll.`,
+      { targetBotId: me.id }
     );
 
     const vibeScore = Math.max(

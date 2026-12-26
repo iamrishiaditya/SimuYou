@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
+import { isRedisConfigured, redisGetJson, redisSetJson } from "@/lib/redis";
 
 export const dynamic = "force-dynamic";
 
@@ -27,10 +28,14 @@ interface LiveRoom {
   updatedAt: number;
 }
 
+interface MatchState {
+  queue: QueueEntry[];
+  rooms: Record<string, LiveRoom>;
+  userRoom: Record<string, string>;
+}
+
 declare global {
-  var __simuyouMatchQueue: QueueEntry[] | undefined;
-  var __simuyouMatchRooms: Map<string, LiveRoom> | undefined;
-  var __simuyouUserRoom: Map<string, string> | undefined;
+  var __simuyouMatchMem: MatchState | undefined;
 }
 
 const TOPICS = [
@@ -45,71 +50,78 @@ const TOPICS = [
 
 const QUEUE_TTL = 25_000;
 const ROOM_TTL = 20 * 60_000;
+const REDIS_KEY = "sy:match:state";
 
-function getState() {
-  if (!globalThis.__simuyouMatchQueue) globalThis.__simuyouMatchQueue = [];
-  if (!globalThis.__simuyouMatchRooms) globalThis.__simuyouMatchRooms = new Map();
-  if (!globalThis.__simuyouUserRoom) globalThis.__simuyouUserRoom = new Map();
-  return {
-    queue: globalThis.__simuyouMatchQueue,
-    rooms: globalThis.__simuyouMatchRooms,
-    userRoom: globalThis.__simuyouUserRoom,
-  };
+async function loadState(): Promise<MatchState> {
+  const empty: MatchState = { queue: [], rooms: {}, userRoom: {} };
+  if (isRedisConfigured()) {
+    return (await redisGetJson<MatchState>(REDIS_KEY)) ?? empty;
+  }
+  if (!globalThis.__simuyouMatchMem) globalThis.__simuyouMatchMem = empty;
+  return globalThis.__simuyouMatchMem;
 }
 
-function prune() {
-  const { queue, rooms, userRoom } = getState();
-  const now = Date.now();
-  for (let i = queue.length - 1; i >= 0; i--) {
-    if (now - queue[i].lastPing > QUEUE_TTL) {
-      queue.splice(i, 1);
-    }
+async function saveState(state: MatchState): Promise<void> {
+  if (isRedisConfigured()) {
+    await redisSetJson(REDIS_KEY, state, 1800);
+    return;
   }
-  for (const [rid, room] of rooms.entries()) {
+  globalThis.__simuyouMatchMem = state;
+}
+
+function prune(state: MatchState) {
+  const now = Date.now();
+  state.queue = state.queue.filter((q) => now - q.lastPing <= QUEUE_TTL);
+  for (const [rid, room] of Object.entries(state.rooms)) {
     if (now - room.updatedAt > ROOM_TTL) {
       for (const u of room.users) {
-        if (userRoom.get(u.id) === rid) userRoom.delete(u.id);
+        if (state.userRoom[u.id] === rid) delete state.userRoom[u.id];
       }
-      rooms.delete(rid);
+      delete state.rooms[rid];
     }
   }
 }
 
 export async function GET(req: NextRequest) {
-  prune();
-  const id = (req.nextUrl.searchParams.get("id") || "").replace(/[^\w:-]/g, "").slice(0, 40);
+  const id = (req.nextUrl.searchParams.get("id") || "")
+    .replace(/[^\w:-]/g, "")
+    .slice(0, 40);
   if (!id) return NextResponse.json({ status: "idle" });
 
-  const { queue, rooms, userRoom } = getState();
-  const roomId = userRoom.get(id);
-  if (roomId) {
-    const room = rooms.get(roomId);
-    if (room) {
-      const partner = room.users.find((u) => u.id !== id);
-      return NextResponse.json({
-        status: room.closedBy ? "closed" : "matched",
-        roomId: room.roomId,
-        topic: room.topic,
-        partnerName: partner?.name || "Someone",
-        closedBy: room.closedBy,
-        waitingCount: queue.length,
-        messages: room.messages.slice(-50),
-      });
-    }
+  const state = await loadState();
+  prune(state);
+
+  const roomId = state.userRoom[id];
+  if (roomId && state.rooms[roomId]) {
+    const room = state.rooms[roomId];
+    const partner = room.users.find((u) => u.id !== id);
+    return NextResponse.json({
+      status: room.closedBy ? "closed" : "matched",
+      roomId: room.roomId,
+      topic: room.topic,
+      partnerName: partner?.name || "Someone",
+      closedBy: room.closedBy,
+      waitingCount: state.queue.length,
+      syncedVia: isRedisConfigured() ? "upstash-redis" : "memory",
+      messages: room.messages.slice(-50),
+    });
   }
 
-  const entry = queue.find((q) => q.id === id);
+  const entry = state.queue.find((q) => q.id === id);
   if (entry) {
     entry.lastPing = Date.now();
+    await saveState(state);
     return NextResponse.json({
       status: "waiting",
-      waitingCount: queue.length,
+      waitingCount: state.queue.length,
+      syncedVia: isRedisConfigured() ? "upstash-redis" : "memory",
     });
   }
 
   return NextResponse.json({
     status: "idle",
-    waitingCount: queue.length,
+    waitingCount: state.queue.length,
+    syncedVia: isRedisConfigured() ? "upstash-redis" : "memory",
   });
 }
 
@@ -117,9 +129,10 @@ export async function POST(req: NextRequest) {
   try {
     const ip = getClientIp(req);
     const rl = checkRateLimit(`live-match:${ip}`, 50, 60_000);
-    if (!rl.ok) return NextResponse.json({ error: "Slow down a bit" }, { status: 429 });
+    if (!rl.ok) {
+      return NextResponse.json({ error: "Slow down a bit" }, { status: 429 });
+    }
 
-    prune();
     const { action, id, name, text } = (await req.json()) as {
       action?: "join" | "leave" | "send";
       id?: string;
@@ -128,34 +141,35 @@ export async function POST(req: NextRequest) {
     };
 
     const safeId = (id || "").replace(/[^\w:-]/g, "").slice(0, 40);
-    const safeName = (name || "Guest").replace(/[\r\n\t<>]/g, "").trim().slice(0, 26) || "Guest";
-    if (!safeId) return NextResponse.json({ error: "Missing id" }, { status: 400 });
+    const safeName =
+      (name || "Guest").replace(/[\r\n\t<>]/g, "").trim().slice(0, 26) || "Guest";
+    if (!safeId) {
+      return NextResponse.json({ error: "Missing id" }, { status: 400 });
+    }
 
-    const { queue, rooms, userRoom } = getState();
+    const state = await loadState();
+    prune(state);
     const now = Date.now();
 
     if (action === "leave") {
-      const idx = queue.findIndex((q) => q.id === safeId);
-      if (idx !== -1) queue.splice(idx, 1);
-
-      const rid = userRoom.get(safeId);
-      if (rid) {
-        const room = rooms.get(rid);
-        if (room) {
-          room.closedBy = safeName;
-          room.updatedAt = now;
-        }
-        userRoom.delete(safeId);
+      state.queue = state.queue.filter((q) => q.id !== safeId);
+      const rid = state.userRoom[safeId];
+      if (rid && state.rooms[rid]) {
+        state.rooms[rid].closedBy = safeName;
+        state.rooms[rid].updatedAt = now;
       }
+      delete state.userRoom[safeId];
+      await saveState(state);
       return NextResponse.json({ status: "idle" });
     }
 
     if (action === "send") {
       const cleanText = (text || "").trim().slice(0, 400);
-      if (!cleanText) return NextResponse.json({ error: "Empty message" }, { status: 400 });
-
-      const rid = userRoom.get(safeId);
-      const room = rid ? rooms.get(rid) : undefined;
+      if (!cleanText) {
+        return NextResponse.json({ error: "Empty message" }, { status: 400 });
+      }
+      const rid = state.userRoom[safeId];
+      const room = rid ? state.rooms[rid] : undefined;
       if (!room || room.closedBy) {
         return NextResponse.json({ error: "Chat ended" }, { status: 404 });
       }
@@ -167,39 +181,34 @@ export async function POST(req: NextRequest) {
         ts: now,
       };
       room.messages.push(msg);
-      if (room.messages.length > 80) room.messages.splice(0, room.messages.length - 80);
+      if (room.messages.length > 80) room.messages = room.messages.slice(-80);
       room.updatedAt = now;
+      await saveState(state);
       return NextResponse.json({ ok: true, message: msg });
     }
 
-    // JOIN QUEUE (or pair immediately if another real human is waiting!)
-    const existingRid = userRoom.get(safeId);
-    if (existingRid) {
-      const oldRoom = rooms.get(existingRid);
-      if (oldRoom && !oldRoom.closedBy) {
-        const partner = oldRoom.users.find((u) => u.id !== safeId);
-        return NextResponse.json({
-          status: "matched",
-          roomId: oldRoom.roomId,
-          topic: oldRoom.topic,
-          partnerName: partner?.name || "Someone",
-          messages: oldRoom.messages.slice(-50),
-        });
-      }
-      userRoom.delete(safeId);
+    // JOIN QUEUE
+    const existingRid = state.userRoom[safeId];
+    if (existingRid && state.rooms[existingRid] && !state.rooms[existingRid].closedBy) {
+      const oldRoom = state.rooms[existingRid];
+      const partner = oldRoom.users.find((u) => u.id !== safeId);
+      return NextResponse.json({
+        status: "matched",
+        roomId: oldRoom.roomId,
+        topic: oldRoom.topic,
+        partnerName: partner?.name || "Someone",
+        messages: oldRoom.messages.slice(-50),
+      });
     }
+    delete state.userRoom[safeId];
 
-    // Remove self if already queued
-    const selfIdx = queue.findIndex((q) => q.id === safeId);
-    if (selfIdx !== -1) queue.splice(selfIdx, 1);
-
-    // Pair with oldest waiting human who isn't us!
-    const partnerIdx = queue.findIndex((q) => q.id !== safeId);
+    state.queue = state.queue.filter((q) => q.id !== safeId);
+    const partnerIdx = state.queue.findIndex((q) => q.id !== safeId);
     if (partnerIdx !== -1) {
-      const partner = queue.splice(partnerIdx, 1)[0];
+      const [partner] = state.queue.splice(partnerIdx, 1);
       const roomId = `lmr-${now}-${Math.random().toString(36).slice(2, 6)}`;
       const topic = TOPICS[Math.floor(Math.random() * TOPICS.length)];
-      const room: LiveRoom = {
+      state.rooms[roomId] = {
         roomId,
         users: [
           { id: partner.id, name: partner.name },
@@ -209,10 +218,9 @@ export async function POST(req: NextRequest) {
         messages: [],
         updatedAt: now,
       };
-      rooms.set(roomId, room);
-      userRoom.set(partner.id, roomId);
-      userRoom.set(safeId, roomId);
-
+      state.userRoom[partner.id] = roomId;
+      state.userRoom[safeId] = roomId;
+      await saveState(state);
       return NextResponse.json({
         status: "matched",
         roomId,
@@ -222,10 +230,11 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    queue.push({ id: safeId, name: safeName, joinedAt: now, lastPing: now });
+    state.queue.push({ id: safeId, name: safeName, joinedAt: now, lastPing: now });
+    await saveState(state);
     return NextResponse.json({
       status: "waiting",
-      waitingCount: queue.length,
+      waitingCount: state.queue.length,
     });
   } catch (err) {
     console.error("POST /api/match/live error:", err);

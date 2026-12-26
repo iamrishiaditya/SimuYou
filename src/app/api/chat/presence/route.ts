@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
+import { isRedisConfigured, redisGetJson, redisSetJson } from "@/lib/redis";
 
 export const dynamic = "force-dynamic";
 
@@ -14,29 +15,24 @@ interface PresenceEvent {
   ts: number;
 }
 
+interface ActiveEntry {
+  name: string;
+  emoji: string;
+  ts: number;
+}
+
+interface PresenceBlob {
+  active: Record<string, ActiveEntry>;
+  events: PresenceEvent[];
+}
+
 declare global {
-  var __simuyouPresenceEvents: PresenceEvent[] | undefined;
-  var __simuyouPresenceActive: Map<string, Map<string, { name: string; emoji: string; ts: number }>> | undefined;
+  var __simuyouPresenceFallback: Map<string, PresenceBlob> | undefined;
 }
 
-const MAX_EVENTS = 60;
-const ACTIVE_TTL_MS = 35_000;
+const MAX_EVENTS = 18;
+const ACTIVE_TTL_MS = 40_000;
 const EVENT_TTL_MS = 10 * 60_000;
-
-function getEvents(): PresenceEvent[] {
-  if (!globalThis.__simuyouPresenceEvents) {
-    globalThis.__simuyouPresenceEvents = [];
-  }
-  return globalThis.__simuyouPresenceEvents;
-}
-
-function getActive(): Map<string, Map<string, { name: string; emoji: string; ts: number }>> {
-  if (!globalThis.__simuyouPresenceActive) {
-    globalThis.__simuyouPresenceActive = new Map();
-  }
-  return globalThis.__simuyouPresenceActive;
-}
-
 const ARRIVAL_EMOJIS = ["👾", "🧑‍🚀", "🌙", "☕", "🎧", "🦊", "🐼", "✨", "🍜", "🛸"];
 
 function pickEmoji(seed: string): string {
@@ -45,29 +41,45 @@ function pickEmoji(seed: string): string {
   return ARRIVAL_EMOJIS[Math.abs(h) % ARRIVAL_EMOJIS.length];
 }
 
+function getMemMap(): Map<string, PresenceBlob> {
+  if (!globalThis.__simuyouPresenceFallback) {
+    globalThis.__simuyouPresenceFallback = new Map();
+  }
+  return globalThis.__simuyouPresenceFallback;
+}
+
+async function loadBlob(room: string): Promise<PresenceBlob> {
+  if (isRedisConfigured()) {
+    return (
+      (await redisGetJson<PresenceBlob>(`sy:presence:${room}`)) ?? {
+        active: {},
+        events: [],
+      }
+    );
+  }
+  return getMemMap().get(room) ?? { active: {}, events: [] };
+}
+
+async function saveBlob(room: string, blob: PresenceBlob): Promise<void> {
+  if (isRedisConfigured()) {
+    await redisSetJson(`sy:presence:${room}`, blob, 900);
+    return;
+  }
+  getMemMap().set(room, blob);
+}
+
 export async function GET(req: NextRequest) {
   const room = (req.nextUrl.searchParams.get("room") || "townhall")
     .replace(/[^\w-]/g, "")
     .slice(0, 32);
   const now = Date.now();
 
-  const events = getEvents();
-  // Prune stale events
-  while (events.length > 0 && now - events[0].ts > EVENT_TTL_MS) {
-    events.shift();
-  }
-
-  const activeMap = getActive().get(room);
-  let activeCount = 0;
-  if (activeMap) {
-    for (const [uid, entry] of activeMap.entries()) {
-      if (now - entry.ts > ACTIVE_TTL_MS) activeMap.delete(uid);
-      else activeCount++;
-    }
-  }
-
-  const recent = events
-    .filter((e) => e.room === room)
+  const blob = await loadBlob(room);
+  const activeCount = Object.values(blob.active).filter(
+    (e) => now - e.ts <= ACTIVE_TTL_MS
+  ).length;
+  const recent = blob.events
+    .filter((e) => now - e.ts <= EVENT_TTL_MS)
     .slice(-6)
     .reverse()
     .map((e) => ({
@@ -82,6 +94,7 @@ export async function GET(req: NextRequest) {
   return NextResponse.json({
     room,
     activeHumans: activeCount,
+    syncedVia: isRedisConfigured() ? "upstash-redis" : "memory",
     events: recent,
   });
 }
@@ -103,27 +116,26 @@ export async function POST(req: NextRequest) {
     const safeRoom = (room || "townhall").replace(/[^\w-]/g, "").slice(0, 32);
     const safeId = (id || "").replace(/[^\w:-]/g, "").slice(0, 40);
     const safeName = (name || "").replace(/[\r\n\t<>]/g, "").trim().slice(0, 26);
-
     if (!safeId || !safeName) {
       return NextResponse.json({ ok: false }, { status: 400 });
     }
 
     const now = Date.now();
-    const active = getActive();
-    let roomUsers = active.get(safeRoom);
-    if (!roomUsers) {
-      roomUsers = new Map();
-      active.set(safeRoom, roomUsers);
-    }
+    const blob = await loadBlob(safeRoom);
 
-    const events = getEvents();
+    // Prune stale entries
+    for (const [uid, entry] of Object.entries(blob.active)) {
+      if (now - entry.ts > ACTIVE_TTL_MS) delete blob.active[uid];
+    }
+    blob.events = blob.events.filter((e) => now - e.ts <= EVENT_TTL_MS);
+
     const emoji = pickEmoji(safeId);
-    const alreadyHere = roomUsers.has(safeId);
+    const alreadyHere = Boolean(blob.active[safeId]);
 
     if (action === "leave") {
       if (alreadyHere) {
-        roomUsers.delete(safeId);
-        events.push({
+        delete blob.active[safeId];
+        blob.events.push({
           id: `p-${now}-${Math.random().toString(36).slice(2, 5)}`,
           room: safeRoom,
           name: safeName,
@@ -134,9 +146,9 @@ export async function POST(req: NextRequest) {
         });
       }
     } else {
-      roomUsers.set(safeId, { name: safeName, emoji, ts: now });
+      blob.active[safeId] = { name: safeName, emoji, ts: now };
       if (action === "join" || !alreadyHere) {
-        events.push({
+        blob.events.push({
           id: `p-${now}-${Math.random().toString(36).slice(2, 5)}`,
           room: safeRoom,
           name: safeName,
@@ -149,10 +161,11 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    if (events.length > MAX_EVENTS) {
-      events.splice(0, events.length - MAX_EVENTS);
+    if (blob.events.length > MAX_EVENTS) {
+      blob.events = blob.events.slice(-MAX_EVENTS);
     }
 
+    await saveBlob(safeRoom, blob);
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json({ ok: false }, { status: 400 });

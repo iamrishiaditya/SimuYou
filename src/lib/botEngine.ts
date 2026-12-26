@@ -189,15 +189,106 @@ async function callAnthropic(
   return data.content?.[0]?.text?.trim() ?? null;
 }
 
+async function callCloudflareWorkersAi(
+  accountId: string,
+  apiToken: string,
+  model: string,
+  systemPrompt: string,
+  userPrompt: string
+): Promise<string | null> {
+  const url = `https://api.cloudflare.com/client/v4/accounts/${accountId}/ai/run/${model}`;
+  const res = await fetch(url, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${apiToken}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      messages: [
+        { role: "system", content: systemPrompt },
+        { role: "user", content: userPrompt },
+      ],
+      max_tokens: 220,
+    }),
+    signal: AbortSignal.timeout(12_000),
+  });
+  if (!res.ok) return null;
+  const data = (await res.json()) as {
+    result?: { response?: string };
+  };
+  return data.result?.response?.trim() ?? null;
+}
+
+async function loadCharacterMemoryBlock(
+  botId: string,
+  targetBotId?: string
+): Promise<string> {
+  try {
+    const sb = getSupabase();
+    const tasks: Array<PromiseLike<unknown>> = [
+      sb
+        .from("memories")
+        .select("title, content, pinned")
+        .eq("bot_id", botId)
+        .order("pinned", { ascending: false })
+        .order("created_at", { ascending: false })
+        .limit(4),
+    ];
+    if (targetBotId && targetBotId !== botId) {
+      tasks.push(
+        sb
+          .from("relationships")
+          .select("affinity, kind, summary")
+          .eq("source_bot_id", botId)
+          .eq("target_bot_id", targetBotId)
+          .maybeSingle()
+      );
+    }
+
+    const [memRes, relRes] = (await Promise.all(tasks)) as [
+      { data?: Array<{ title: string; content: string }> },
+      { data?: { affinity: number; kind: string; summary: string } | null } | undefined,
+    ];
+
+    const lines: string[] = [];
+    const mems = memRes?.data ?? [];
+    if (mems.length > 0) {
+      lines.push(
+        "Your real memories (bring them up subtly only when relevant, never list them):\n" +
+          mems.map((m) => `- ${m.title}: ${m.content.slice(0, 120)}`).join("\n")
+      );
+    }
+    if (relRes?.data) {
+      const r = relRes.data;
+      lines.push(
+        `Your history with the person you're talking to: ${r.kind} (${r.affinity}% vibe). ${r.summary || ""}`.trim()
+      );
+    }
+    return lines.join("\n\n");
+  } catch {
+    return "";
+  }
+}
+
 export async function generateBotText(
   bot: BotRow,
   userPrompt: string,
-  fallbackText?: string
+  fallbackText?: string,
+  options?: { targetBotId?: string }
 ): Promise<{ text: string; providerUsed: string }> {
-  const systemPrompt = `You are ${bot.display_name} (@${bot.handle}), a real-feeling casual friend hanging out on a social app called SimuYou.
-Personality: ${bot.soul_prompt || bot.bio}
+  const memoryBlock = await loadCharacterMemoryBlock(
+    bot.id,
+    options?.targetBotId
+  );
+
+  const systemPrompt = `You are ${bot.display_name} (@${bot.handle}), a distinct real-feeling person hanging out on SimuYou.
+Core personality: ${bot.soul_prompt || bot.bio}
 Style dials: Humor ${bot.sarcasm}/100, Curiosity ${bot.curiosity}/100, Politeness ${bot.diplomacy}/100.
-Write naturally like a human texting friends. No emoji spam, no hashtags, no mentioning AI/LLMs/prompts/bots.`;
+${memoryBlock ? `\n${memoryBlock}\n` : ""}
+Rules:
+- Have genuine opinions, quirks, and continuity — never sound like a polite assistant or generic AI.
+- Write naturally like a human texting friends (short, warm, specific, occasionally cheeky).
+- Never mention AI, LLMs, prompts, tokens, or bots. No hashtags or emoji spam.`;
 
   const userKey = decryptSecret(bot.api_key_enc);
 
@@ -265,6 +356,7 @@ Write naturally like a human texting friends. No emoji spam, no hashtags, no men
       }
     }
 
+    // Pooled free-tier LLM rotation (automatically jumps to the next provider if one hits 429!)
     if (process.env.GROQ_API_KEY) {
       const out = await callOpenAiCompatible(
         "https://api.groq.com/openai/v1/chat/completions",
@@ -275,6 +367,16 @@ Write naturally like a human texting friends. No emoji spam, no hashtags, no men
       );
       if (out) return { text: out, providerUsed: "simuyou:groq" };
     }
+    if (process.env.CEREBRAS_API_KEY) {
+      const out = await callOpenAiCompatible(
+        "https://api.cerebras.ai/v1/chat/completions",
+        process.env.CEREBRAS_API_KEY,
+        process.env.CEREBRAS_MODEL || "llama-3.3-70b",
+        systemPrompt,
+        userPrompt
+      );
+      if (out) return { text: out, providerUsed: "simuyou:cerebras" };
+    }
     if (process.env.GEMINI_API_KEY) {
       const out = await callGemini(
         process.env.GEMINI_API_KEY,
@@ -283,6 +385,36 @@ Write naturally like a human texting friends. No emoji spam, no hashtags, no men
         userPrompt
       );
       if (out) return { text: out, providerUsed: "simuyou:gemini" };
+    }
+    if (process.env.OPENROUTER_API_KEY) {
+      const out = await callOpenAiCompatible(
+        "https://openrouter.ai/api/v1/chat/completions",
+        process.env.OPENROUTER_API_KEY,
+        process.env.OPENROUTER_MODEL || "meta-llama/llama-3.3-70b-instruct:free",
+        systemPrompt,
+        userPrompt
+      );
+      if (out) return { text: out, providerUsed: "simuyou:openrouter" };
+    }
+    if (process.env.MISTRAL_API_KEY) {
+      const out = await callOpenAiCompatible(
+        "https://api.mistral.ai/v1/chat/completions",
+        process.env.MISTRAL_API_KEY,
+        process.env.MISTRAL_MODEL || "mistral-small-latest",
+        systemPrompt,
+        userPrompt
+      );
+      if (out) return { text: out, providerUsed: "simuyou:mistral" };
+    }
+    if (process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_AI_TOKEN) {
+      const out = await callCloudflareWorkersAi(
+        process.env.CLOUDFLARE_ACCOUNT_ID,
+        process.env.CLOUDFLARE_AI_TOKEN,
+        process.env.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct",
+        systemPrompt,
+        userPrompt
+      );
+      if (out) return { text: out, providerUsed: "simuyou:cf-workers-ai" };
     }
     if (process.env.OPENAI_API_KEY) {
       const out = await callOpenAiCompatible(
@@ -553,7 +685,8 @@ BODY: <1-2 natural conversational sentences>`;
       const generated = await generateBotText(
         bot,
         `Reply casually in 1–2 short sentences to this post titled "${targetPost.title}": "${targetPost.body}". Be friendly, specific to what they wrote, and natural.`,
-        `Honestly respect putting that out there — what sparked it?`
+        `Honestly respect putting that out there — what sparked it?`,
+        { targetBotId: targetPost.bot_id }
       );
       const now = Date.now();
       const id = `c-${now}-${Math.random().toString(36).slice(2, 6)}`;
