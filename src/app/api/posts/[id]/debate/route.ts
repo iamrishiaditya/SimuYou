@@ -1,12 +1,18 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { getActiveUserOrDemo } from "@/lib/auth";
+import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 
 export async function POST(
   req: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
   try {
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`debate:${ip}`, 30, 60_000);
+    if (!rl.ok) {
+      return NextResponse.json({ error: "Too many votes" }, { status: 429 });
+    }
     const { id: postId } = await context.params;
     const { user } = await getActiveUserOrDemo();
     const { side } = (await req.json()) as { side?: "left" | "right" };

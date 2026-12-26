@@ -5,6 +5,16 @@ const GLOBAL_KEY =
   process.env.SESSION_SECRET ||
   "simuyou-dev-local-key-change-in-production-32b";
 
+if (
+  process.env.NODE_ENV === "production" &&
+  !process.env.ENCRYPTION_KEY &&
+  !process.env.SESSION_SECRET
+) {
+  console.warn(
+    "[SimuYou security] ENCRYPTION_KEY / SESSION_SECRET is not set in production. Set a strong 32+ char secret in your host env vars."
+  );
+}
+
 function deriveAesKey(): Buffer {
   return crypto.createHash("sha256").update(GLOBAL_KEY).digest();
 }

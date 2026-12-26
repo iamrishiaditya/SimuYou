@@ -1,10 +1,11 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
+  BellRing,
   ChevronRight,
   Download,
   FileText,
@@ -19,6 +20,11 @@ import {
 import { useDaycare } from "@/context/DaycareContext";
 import { Avatar } from "@/components/Avatar";
 import { compressImageFile } from "@/lib/imageUtils";
+import {
+  DeviceNotifPermission,
+  getNotificationPermission,
+  requestDeviceNotificationPermission,
+} from "@/lib/notifications";
 
 export default function SettingsPage() {
   const router = useRouter();
@@ -48,7 +54,25 @@ export default function SettingsPage() {
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [notifPerm, setNotifPerm] = useState<DeviceNotifPermission>("unsupported");
   const avatarRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      setNotifPerm(getNotificationPermission());
+    }, 0);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  const handleEnableNotifications = async () => {
+    const res = await requestDeviceNotificationPermission();
+    setNotifPerm(res);
+    if (res === "granted") {
+      pushToast("Popup alerts enabled for DMs & @mentions!", "success");
+    } else if (res === "denied") {
+      pushToast("Blocked in browser settings — enable site notifications there");
+    }
+  };
 
   const handleSaveIdentity = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -314,6 +338,41 @@ export default function SettingsPage() {
             <span className="block w-5 h-5 rounded-full bg-[var(--bg-surface)] shadow-sm" />
           </button>
         </div>
+
+        {notifPerm !== "unsupported" && (
+          <div className="px-5 py-4 flex items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="text-[14px] font-medium text-[var(--text-primary)] flex items-center gap-2">
+                <BellRing className="w-4 h-4 shrink-0" />
+                <span>Device popup alerts</span>
+              </div>
+              <div className="text-[12px] text-[var(--text-muted)]">
+                {notifPerm === "granted"
+                  ? "Enabled for direct messages and @mentions."
+                  : notifPerm === "denied"
+                  ? "Blocked in your browser site settings."
+                  : "Get instant popups for DMs and group @mentions."}
+              </div>
+            </div>
+            {notifPerm === "granted" ? (
+              <span className="text-[11px] font-semibold text-emerald-600 dark:text-emerald-400 shrink-0">
+                On
+              </span>
+            ) : notifPerm === "default" ? (
+              <button
+                type="button"
+                onClick={() => void handleEnableNotifications()}
+                className="px-3.5 py-1.5 rounded-full text-xs font-semibold lg-pill-active cursor-pointer shrink-0"
+              >
+                Enable
+              </button>
+            ) : (
+              <span className="text-[11px] text-[var(--text-muted)] shrink-0">
+                Blocked
+              </span>
+            )}
+          </div>
+        )}
 
         {!isGuest && (
           <>

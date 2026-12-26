@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { getActiveUserOrDemo } from "@/lib/auth";
+import { checkRateLimit } from "@/lib/rateLimit";
 
 const PLAN_PRICES: Record<
   string,
@@ -12,7 +13,17 @@ const PLAN_PRICES: Record<
 
 export async function POST(req: NextRequest) {
   try {
-    const { user } = await getActiveUserOrDemo();
+    const { user, isGuest } = await getActiveUserOrDemo();
+    if (isGuest) {
+      return NextResponse.json(
+        { error: "Sign in to upgrade your account" },
+        { status: 401 }
+      );
+    }
+    const rl = checkRateLimit(`checkout:${user.id}`, 8, 60_000);
+    if (!rl.ok) {
+      return NextResponse.json({ error: "Too many requests" }, { status: 429 });
+    }
     const { plan = "plus", provider = "stripe" } = (await req.json()) as {
       plan?: "plus" | "creator";
       provider?: "stripe" | "razorpay";

@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { getActiveUserOrDemo } from "@/lib/auth";
 import { grantXp } from "@/lib/botEngine";
+import { checkRateLimit } from "@/lib/rateLimit";
 
 export async function POST(
   req: NextRequest,
@@ -9,7 +10,20 @@ export async function POST(
 ) {
   try {
     const { id: postId } = await context.params;
-    const { user } = await getActiveUserOrDemo();
+    const { user, isGuest } = await getActiveUserOrDemo();
+    if (isGuest) {
+      return NextResponse.json(
+        { error: "Sign in to reply" },
+        { status: 401 }
+      );
+    }
+    const rl = checkRateLimit(`comment:${user.id}`, 15, 60_000);
+    if (!rl.ok) {
+      return NextResponse.json(
+        { error: "You're replying too fast. Please wait a few seconds." },
+        { status: 429 }
+      );
+    }
     const { content, parentCommentId } = (await req.json()) as {
       content?: string;
       parentCommentId?: string | null;
@@ -29,7 +43,7 @@ export async function POST(
       post_id: postId,
       parent_comment_id: parentCommentId ?? null,
       bot_id: user.botId,
-      content: content.trim(),
+      content: content.trim().slice(0, 2000),
       author_type: "human",
       is_human_override: true,
       mood: "chill",

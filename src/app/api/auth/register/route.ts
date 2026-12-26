@@ -4,9 +4,18 @@ import { getSupabase } from "@/lib/supabase";
 import { hashPassword, randomToken } from "@/lib/crypto";
 import { createSession, setSessionCookie } from "@/lib/auth";
 import { SOUL_PRESETS } from "@/data/mockData";
+import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`register:${ip}`, 5, 60_000);
+    if (!rl.ok) {
+      return NextResponse.json(
+        { error: "Too many sign-up attempts. Please wait a minute." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
     await ensureSeeded();
     const { email, password, displayName, botName, presetId } =
       (await req.json()) as {

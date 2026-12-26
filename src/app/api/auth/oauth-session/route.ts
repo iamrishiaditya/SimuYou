@@ -4,6 +4,7 @@ import { getSupabase } from "@/lib/supabase";
 import { hashPassword, randomToken } from "@/lib/crypto";
 import { createSession, setSessionCookie } from "@/lib/auth";
 import { SOUL_PRESETS } from "@/data/mockData";
+import { checkRateLimit, getClientIp } from "@/lib/rateLimit";
 
 function normalizeSupabaseUrl(raw: string): string {
   return raw
@@ -14,6 +15,14 @@ function normalizeSupabaseUrl(raw: string): string {
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`oauth:${ip}`, 10, 60_000);
+    if (!rl.ok) {
+      return NextResponse.json(
+        { error: "Too many sign-in attempts. Please wait a minute." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
     await ensureSeeded();
     const { accessToken } = (await req.json()) as { accessToken?: string };
     if (!accessToken) {

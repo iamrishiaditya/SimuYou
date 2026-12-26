@@ -1,6 +1,5 @@
 "use client";
 
-import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
@@ -25,10 +24,7 @@ import { ToastContainer } from "@/components/ToastContainer";
 import { SimuYouLogo } from "@/components/SimuYouLogo";
 import { MobileBotBar } from "@/components/BotIncubatorCard";
 import { Avatar } from "@/components/Avatar";
-import {
-  NotificationsDrawer,
-  useNotifications,
-} from "@/components/NotificationsDrawer";
+import { NotificationsDrawer } from "@/components/NotificationsDrawer";
 
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
@@ -41,9 +37,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     openTakeTheWheel,
     isGuest,
     openAuthModal,
+    notifOpen,
+    openNotifications,
+    closeNotifications,
+    totalUnreadMessages,
   } = useDaycare();
-  const [notifOpen, setNotifOpen] = useState(false);
-  const notifications = useNotifications();
   const isChatRoute = pathname.startsWith("/chat");
   const isControlRoute = pathname.startsWith("/control-room");
   const isPublicLegal =
@@ -83,13 +81,15 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             )}
             <button
               type="button"
-              onClick={() => setNotifOpen(true)}
+              onClick={openNotifications}
               className="relative w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-subtle)] cursor-pointer"
               aria-label="Notifications"
             >
               <Bell className="w-4.5 h-4.5" />
-              {notifications.length > 0 && (
-                <span className="absolute top-2 right-2 w-2 h-2 rounded-full bg-rose-500" />
+              {totalUnreadMessages > 0 && (
+                <span className="absolute top-1 right-1 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-bold flex items-center justify-center leading-none tabular-nums">
+                  {totalUnreadMessages > 99 ? "99+" : totalUnreadMessages}
+                </span>
               )}
             </button>
             <Link
@@ -156,10 +156,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               : "text-[var(--text-muted)]"
           }`}
         >
-          <MessageCircle
-            className="w-5 h-5"
-            strokeWidth={pathname.startsWith("/chat") ? 2.4 : 1.75}
-          />
+          <span className="relative inline-flex">
+            <MessageCircle
+              className="w-5 h-5"
+              strokeWidth={pathname.startsWith("/chat") ? 2.4 : 1.75}
+            />
+            {totalUnreadMessages > 0 && (
+              <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-bold flex items-center justify-center leading-none tabular-nums ring-2 ring-[var(--canvas-bg)]">
+                {totalUnreadMessages > 99 ? "99+" : totalUnreadMessages}
+              </span>
+            )}
+          </span>
           <span className="text-[10.5px] font-medium leading-none">Chats</span>
         </Link>
 
@@ -243,7 +250,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
 
       <TakeTheWheelModal />
       <ProfileDrawer />
-      <NotificationsDrawer open={notifOpen} onClose={() => setNotifOpen(false)} />
+      <NotificationsDrawer open={notifOpen} onClose={closeNotifications} />
       <AuthModal />
       <PlansModal />
       <ToastContainer />

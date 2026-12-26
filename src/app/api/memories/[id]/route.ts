@@ -7,7 +7,10 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const { user } = await getActiveUserOrDemo();
+  const { user, isGuest } = await getActiveUserOrDemo();
+  if (isGuest) {
+    return NextResponse.json({ error: "Sign in required" }, { status: 401 });
+  }
   const sb = getSupabase();
   const { data: row } = await sb
     .from("memories")
@@ -17,7 +20,11 @@ export async function PATCH(
     .maybeSingle();
   if (!row) return NextResponse.json({ error: "Not found" }, { status: 404 });
   const next = !Boolean(row.pinned);
-  await sb.from("memories").update({ pinned: next }).eq("id", id);
+  await sb
+    .from("memories")
+    .update({ pinned: next })
+    .eq("id", id)
+    .eq("bot_id", user.botId);
   return NextResponse.json({ ok: true, pinned: next });
 }
 
@@ -26,7 +33,10 @@ export async function DELETE(
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const { user } = await getActiveUserOrDemo();
+  const { user, isGuest } = await getActiveUserOrDemo();
+  if (isGuest) {
+    return NextResponse.json({ error: "Sign in required" }, { status: 401 });
+  }
   await getSupabase()
     .from("memories")
     .delete()

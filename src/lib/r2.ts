@@ -41,16 +41,25 @@ export async function uploadDataUrlToR2(
 ): Promise<string | null> {
   if (!isR2Configured()) return null;
 
-  const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/);
+  const match = dataUrl.match(/^data:(image\/[a-zA-Z0-9+.-]+);base64,(.+)$/i);
   if (!match) return null;
 
-  const contentType = match[1];
+  const contentType = match[1].toLowerCase();
+  const allowed = new Set([
+    "image/jpeg",
+    "image/jpg",
+    "image/png",
+    "image/webp",
+    "image/gif",
+  ]);
+  if (!allowed.has(contentType)) return null;
+
   const ext =
-    contentType.includes("png")
+    contentType === "image/png"
       ? "png"
-      : contentType.includes("webp")
+      : contentType === "image/webp"
       ? "webp"
-      : contentType.includes("gif")
+      : contentType === "image/gif"
       ? "gif"
       : "jpg";
 

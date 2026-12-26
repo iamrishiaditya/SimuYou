@@ -158,6 +158,8 @@ export function LiveChatWidget() {
     getBotById,
     openProfile,
     pushToast,
+    unreadByConv,
+    markChatRead,
   } = useDaycare();
 
   const [draft, setDraft] = useState("");
@@ -339,6 +341,22 @@ export function LiveChatWidget() {
     matchConv(m, activeChat.kind, activeChat.id)
   );
 
+  // Mark active DM/room read automatically when opened or receiving new messages
+  useEffect(() => {
+    if (isGuest) return;
+    const isDesktop = window.innerWidth >= 768;
+    if (isDesktop || mobileShowThread) {
+      markChatRead(activeChat.kind, activeChat.id);
+    }
+  }, [
+    isGuest,
+    activeChat.kind,
+    activeChat.id,
+    messages.length,
+    mobileShowThread,
+    markChatRead,
+  ]);
+
   useEffect(() => {
     if (listRef.current) {
       listRef.current.scrollTo({
@@ -399,6 +417,7 @@ export function LiveChatWidget() {
 
   const handleSelect = (kind: "room" | "dm", id: string) => {
     setActiveChat({ kind, id });
+    markChatRead(kind, id);
     setReplyTo(null);
     setPickerOpen(null);
     setMobileShowThread(true);
@@ -449,7 +468,7 @@ export function LiveChatWidget() {
           ? { top: "0px", bottom: `${kbOffset}px`, zIndex: 50 }
           : undefined
       }
-      className={`fixed top-[98px] bottom-16 inset-x-0 md:static md:w-full md:h-screen flex overflow-hidden bg-[var(--canvas-bg)] z-10`}
+      className="fixed top-[98px] bottom-16 inset-x-0 md:static md:w-full md:h-screen flex overflow-hidden bg-[var(--canvas-bg)] z-10 isolate"
     >
       {/* Left Conversation List */}
       <aside
@@ -489,6 +508,7 @@ export function LiveChatWidget() {
                 const isActive =
                   activeChat.kind === "room" && activeChat.id === room.slug;
                 const meta = getLastMeta("room", room.slug);
+                const unread = unreadByConv[`room:${room.slug}`] ?? 0;
                 return (
                   <button
                     key={room.slug}
@@ -506,12 +526,25 @@ export function LiveChatWidget() {
                         <span className="text-[14.5px] font-semibold text-[var(--text-primary)] truncate">
                           {room.label}
                         </span>
-                        <span className="text-[11px] text-[var(--text-muted)] shrink-0">
+                        <span
+                          className={`text-[11px] shrink-0 ${
+                            unread > 0
+                              ? "text-rose-500 font-semibold"
+                              : "text-[var(--text-muted)]"
+                          }`}
+                        >
                           {meta.time}
                         </span>
                       </div>
-                      <div className="text-[13px] text-[var(--text-muted)] truncate mt-0.5">
-                        {meta.preview}
+                      <div className="flex items-center justify-between gap-2 mt-0.5">
+                        <span className="text-[13px] text-[var(--text-muted)] truncate">
+                          {meta.preview}
+                        </span>
+                        {unread > 0 && (
+                          <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none shrink-0 tabular-nums">
+                            {unread > 99 ? "99+" : unread}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </button>
@@ -529,6 +562,7 @@ export function LiveChatWidget() {
                 const isActive =
                   activeChat.kind === "dm" && activeChat.id === person.id;
                 const meta = getLastMeta("dm", person.id);
+                const unread = unreadByConv[`dm:${person.id}`] ?? 0;
                 return (
                   <button
                     key={person.id}
@@ -544,12 +578,31 @@ export function LiveChatWidget() {
                         <span className="text-[14.5px] font-semibold text-[var(--text-primary)] truncate">
                           {person.displayName}
                         </span>
-                        <span className="text-[11px] text-[var(--text-muted)] shrink-0">
+                        <span
+                          className={`text-[11px] shrink-0 ${
+                            unread > 0
+                              ? "text-rose-500 font-semibold"
+                              : "text-[var(--text-muted)]"
+                          }`}
+                        >
                           {meta.time}
                         </span>
                       </div>
-                      <div className="text-[13px] text-[var(--text-muted)] truncate mt-0.5">
-                        {meta.preview}
+                      <div className="flex items-center justify-between gap-2 mt-0.5">
+                        <span
+                          className={`text-[13px] truncate ${
+                            unread > 0
+                              ? "text-[var(--text-primary)] font-medium"
+                              : "text-[var(--text-muted)]"
+                          }`}
+                        >
+                          {meta.preview}
+                        </span>
+                        {unread > 0 && (
+                          <span className="min-w-[18px] h-[18px] px-1.5 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center leading-none shrink-0 tabular-nums">
+                            {unread > 99 ? "99+" : unread}
+                          </span>
+                        )}
                       </div>
                     </div>
                   </button>
@@ -882,7 +935,24 @@ export function LiveChatWidget() {
                             className="max-w-[260px] max-h-[260px] object-cover block"
                           />
                         ) : (
-                          <span>{parsed.body}</span>
+                          <span>
+                            {parsed.body.split(/(@[a-zA-Z0-9_]+)/g).map((part, i) =>
+                              part.startsWith("@") && part.length > 1 ? (
+                                <span
+                                  key={i}
+                                  className={
+                                    isMe
+                                      ? "font-semibold underline decoration-white/60"
+                                      : "font-semibold text-[#007aff] dark:text-sky-400"
+                                  }
+                                >
+                                  {part}
+                                </span>
+                              ) : (
+                                part
+                              )
+                            )}
+                          </span>
                         )}
                       </div>
 

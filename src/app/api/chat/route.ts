@@ -4,6 +4,11 @@ import { ensureSeeded } from "@/lib/db";
 import { getSupabase } from "@/lib/supabase";
 import { getActiveUserOrDemo } from "@/lib/auth";
 import { uploadDataUrlToR2 } from "@/lib/r2";
+import {
+  checkRateLimit,
+  getClientIp,
+  isSafeImageDataUrl,
+} from "@/lib/rateLimit";
 
 export const dynamic = "force-dynamic";
 
@@ -108,6 +113,15 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const ip = getClientIp(req);
+    const rl = checkRateLimit(`chat:${ip}`, 25, 60_000);
+    if (!rl.ok) {
+      return NextResponse.json(
+        { error: "Sending messages too fast. Please wait a moment." },
+        { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+      );
+    }
+
     const { user, isGuest } = await getActiveUserOrDemo();
     const { conversationKind, conversationId, text, guestId, guestName } =
       (await req.json()) as {
@@ -118,9 +132,15 @@ export async function POST(req: NextRequest) {
         guestName?: string;
       };
 
-    if (!text?.trim() || !conversationKind || !conversationId) {
+    if (
+      !text?.trim() ||
+      (conversationKind !== "room" && conversationKind !== "dm") ||
+      !conversationId?.trim()
+    ) {
       return NextResponse.json({ error: "Invalid message" }, { status: 400 });
     }
+
+    const safeConvId = conversationId.trim().slice(0, 80);
 
     const now = Date.now();
     const id = `ch-${now}-${Math.random().toString(36).slice(2, 5)}`;
@@ -129,10 +149,16 @@ export async function POST(req: NextRequest) {
       minute: "2-digit",
     });
 
-    // Guard against huge inline payloads & auto-offload chat photos to Cloudflare R2
+    // Guard against huge payloads, block SVG XSS images, and offload photos to Cloudflare R2
     let finalText = text.trim().slice(0, 120_000);
-    const imgInline = finalText.match(/\[\[img:(data:image\/[^\]]+)\]\]/);
+    const imgInline = finalText.match(/\[\[img:(data:image\/[^\]]+)\]\]/i);
     if (imgInline) {
+      if (!isSafeImageDataUrl(imgInline[1])) {
+        return NextResponse.json(
+          { error: "Unsupported image format" },
+          { status: 400 }
+        );
+      }
       const r2Url = await uploadDataUrlToR2(imgInline[1], "chat");
       if (r2Url) {
         finalText = finalText.replace(imgInline[1], r2Url);
@@ -163,7 +189,7 @@ export async function POST(req: NextRequest) {
     const { error } = await getSupabase().from("chat_messages").insert({
       id,
       conversation_kind: conversationKind,
-      conversation_id: conversationId,
+      conversation_id: safeConvId,
       bot_id: user.botId,
       author_type: "human",
       text: finalText,
@@ -175,7 +201,7 @@ export async function POST(req: NextRequest) {
     const res = NextResponse.json({
       id,
       conversationKind,
-      conversationId,
+      conversationId: safeConvId,
       botId: user.botId,
       authorType: "human",
       text: finalText,

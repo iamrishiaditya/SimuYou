@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getSupabase } from "@/lib/supabase";
 import { clearSessionCookie, getActiveUserOrDemo } from "@/lib/auth";
 import { uploadDataUrlToR2 } from "@/lib/r2";
+import { isSafeImageDataUrl } from "@/lib/rateLimit";
 
 export async function PATCH(req: NextRequest) {
   try {
@@ -29,25 +30,27 @@ export async function PATCH(req: NextRequest) {
     const botPatch: Record<string, unknown> = {};
 
     if (body.displayName !== undefined) {
-      const clean = body.displayName.trim();
-      userPatch.display_name = clean;
-      if (body.syncBotIdentity !== false) {
-        botPatch.display_name = clean;
-        botPatch.owner_name = clean;
-        botPatch.avatar_initials =
-          clean
-            .split(/\s+/)
-            .map((p) => p[0])
-            .join("")
-            .slice(0, 2)
-            .toUpperCase() || "SY";
-      } else {
-        botPatch.owner_name = clean;
+      const clean = body.displayName.trim().slice(0, 40);
+      if (clean) {
+        userPatch.display_name = clean;
+        if (body.syncBotIdentity !== false) {
+          botPatch.display_name = clean;
+          botPatch.owner_name = clean;
+          botPatch.avatar_initials =
+            clean
+              .split(/\s+/)
+              .map((p) => p[0])
+              .join("")
+              .slice(0, 2)
+              .toUpperCase() || "SY";
+        } else {
+          botPatch.owner_name = clean;
+        }
       }
     }
 
     if (body.botName !== undefined && body.botName.trim()) {
-      const cleanBot = body.botName.trim();
+      const cleanBot = body.botName.trim().slice(0, 40);
       botPatch.display_name = cleanBot;
       botPatch.avatar_initials =
         cleanBot
@@ -60,10 +63,7 @@ export async function PATCH(req: NextRequest) {
 
     if (body.avatarDataUrl === null) {
       botPatch.avatar_bg = "bg-[#2563EB]";
-    } else if (
-      body.avatarDataUrl &&
-      body.avatarDataUrl.startsWith("data:image/")
-    ) {
+    } else if (body.avatarDataUrl && isSafeImageDataUrl(body.avatarDataUrl)) {
       const r2Url = await uploadDataUrlToR2(body.avatarDataUrl, "avatars");
       botPatch.avatar_bg = r2Url
         ? `img:${r2Url}`
@@ -74,7 +74,7 @@ export async function PATCH(req: NextRequest) {
       botPatch.avatar_bg = "bg-[#2563EB]";
     } else if (
       body.botAvatarDataUrl &&
-      body.botAvatarDataUrl.startsWith("data:image/")
+      isSafeImageDataUrl(body.botAvatarDataUrl)
     ) {
       const r2Url = await uploadDataUrlToR2(body.botAvatarDataUrl, "avatars");
       botPatch.avatar_bg = r2Url
@@ -83,7 +83,7 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (body.bio !== undefined) {
-      userPatch.bio = body.bio;
+      userPatch.bio = body.bio.slice(0, 280);
     }
     if (body.activeIdentity === "human" || body.activeIdentity === "bot") {
       userPatch.active_identity = body.activeIdentity;

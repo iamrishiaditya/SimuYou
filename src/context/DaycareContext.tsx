@@ -41,10 +41,19 @@ import {
 } from "@/data/mockData";
 import type { BootstrapPayload } from "@/lib/queries";
 
+import {
+  doesMentionUser,
+  loadReadMap,
+  saveReadMap,
+  showDeviceNotification,
+  stripChatMeta,
+} from "@/lib/notifications";
+
 export interface ToastMessage {
   id: string;
   message: string;
   tone?: "default" | "success" | "spark";
+  href?: string;
 }
 
 export interface BotConnectionExtras {
@@ -92,9 +101,16 @@ interface DaycareContextValue {
   authModalOpen: boolean;
   openAuthModal: () => void;
   closeAuthModal: () => void;
+  notifOpen: boolean;
+  openNotifications: () => void;
+  closeNotifications: () => void;
   plansModalOpen: boolean;
   openPlansModal: () => void;
   closePlansModal: () => void;
+  unreadByConv: Record<string, number>;
+  totalUnreadMessages: number;
+  markChatRead: (kind: "room" | "dm", id: string) => void;
+  markAllChatsRead: () => void;
   logout: () => Promise<void>;
   refreshData: () => Promise<void>;
   bots: BotProfile[];
@@ -165,7 +181,11 @@ interface DaycareContextValue {
   getCommunityBySlug: (slug: string) => Space | undefined;
   toasts: ToastMessage[];
   dismissToast: (id: string) => void;
-  pushToast: (message: string, tone?: ToastMessage["tone"]) => void;
+  pushToast: (
+    message: string,
+    tone?: ToastMessage["tone"],
+    href?: string
+  ) => void;
 }
 
 const DaycareContext = createContext<DaycareContextValue | null>(null);
@@ -335,7 +355,12 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
   });
 
   const [authModalOpen, setAuthModalOpen] = useState(false);
+  const [notifOpen, setNotifOpen] = useState(false);
   const [plansModalOpen, setPlansModalOpen] = useState(false);
+  const [readMap, setReadMap] = useState<Record<string, number>>({});
+  const [readMapReady, setReadMapReady] = useState(false);
+  const notifiedMsgIdsRef = React.useRef<Set<string>>(new Set());
+  const initialChatLoadedRef = React.useRef(false);
 
   const [bots, setBots] = useState<BotProfile[]>(INITIAL_BOTS);
   const [relationships, setRelationships] =
@@ -368,12 +393,16 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
 
   const pushToast = useCallback(
-    (message: string, tone: ToastMessage["tone"] = "default") => {
+    (
+      message: string,
+      tone: ToastMessage["tone"] = "default",
+      href?: string
+    ) => {
       const id = `toast-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
-      setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
+      setToasts((prev) => [...prev.slice(-2), { id, message, tone, href }]);
       window.setTimeout(() => {
         setToasts((prev) => prev.filter((t) => t.id !== id));
-      }, 3400);
+      }, href ? 5500 : 3400);
     },
     []
   );
@@ -400,6 +429,10 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
       setCommunities(data.communities);
       setPosts(data.posts);
       setChatMessages(data.chatMessages);
+      if (!initialChatLoadedRef.current) {
+        for (const m of data.chatMessages) notifiedMsgIdsRef.current.add(m.id);
+        initialChatLoadedRef.current = true;
+      }
       const maxTs = data.chatMessages.reduce(
         (max, m) => Math.max(max, m.createdAtMs ?? 0),
         0
@@ -434,10 +467,11 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Hydrate fun random guest persona, unique device ID, and blocked list once on client mount
+  // Hydrate fun random guest persona, unique device ID, blocked list, and chat read watermarks
   useEffect(() => {
     const name = getOrCreateGuestName();
     const id = getOrCreateGuestId();
+    const savedRead = loadReadMap();
     let blocked: string[] = [];
     try {
       blocked = JSON.parse(
@@ -450,6 +484,8 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
       setGuestName(name);
       setGuestId(id);
       setBlockedBotIds(Array.isArray(blocked) ? blocked : []);
+      setReadMap(savedRead);
+      setReadMapReady(true);
     }, 0);
     return () => window.clearTimeout(t);
   }, []);
@@ -542,21 +578,27 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Poll ONLY while actively viewing /chat with a visible tab, with adaptive backoff (4s -> 8s when quiet)
+  // On /chat: adaptive delta poll 4s -> 8s.
+  // Off /chat (signed-in users ONLY): gentle 15s delta check for live DM & @mention popups!
   useEffect(() => {
     let elapsed = 0;
     const id = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
-      if (!window.location.pathname.startsWith("/chat")) return;
+      const onChat = window.location.pathname.startsWith("/chat");
+      if (!onChat && isGuest) return;
       elapsed += 2000;
-      const targetInterval = idlePollsRef.current >= 5 ? 8000 : 4000;
+      const targetInterval = onChat
+        ? idlePollsRef.current >= 5
+          ? 8000
+          : 4000
+        : 15000;
       if (elapsed >= targetInterval) {
         elapsed = 0;
         void refreshChatMessages(false);
       }
     }, 2000);
     return () => window.clearInterval(id);
-  }, [refreshChatMessages]);
+  }, [refreshChatMessages, isGuest]);
 
   useEffect(() => {
     document.documentElement.classList.toggle("dark", darkMode);
@@ -596,6 +638,133 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
 
   const userBot = bots.find((b) => b.isUserBot) ?? bots[0];
   const displayName = isGuest ? guestName : userBot.displayName;
+
+  const markChatRead = useCallback((kind: "room" | "dm", id: string) => {
+    const key = `${kind}:${id}`;
+    setReadMap((prev) => {
+      const nextTs = Date.now();
+      if ((prev[key] ?? 0) >= nextTs - 500) return prev;
+      const next = { ...prev, [key]: nextTs };
+      saveReadMap(next);
+      return next;
+    });
+  }, []);
+
+  const markAllChatsRead = useCallback(() => {
+    const now = Date.now();
+    setReadMap((prev) => {
+      const next: Record<string, number> = { ...prev };
+      for (const m of chatMessages) {
+        const key =
+          m.conversationKind === "dm"
+            ? `dm:${m.botId}`
+            : `room:${m.conversationId}`;
+        next[key] = Math.max(next[key] ?? 0, m.createdAtMs ?? now, now);
+      }
+      saveReadMap(next);
+      return next;
+    });
+  }, [chatMessages]);
+
+  // Real unread counts for DMs and @mentions in rooms (computed client-side, 0 DB cost!)
+  const unreadByConv = React.useMemo<Record<string, number>>(() => {
+    if (isGuest || !readMapReady) return {};
+    const counts: Record<string, number> = {};
+    for (const m of chatMessages) {
+      if (m.botId === userBot.id) continue;
+      if (blockedBotIds.includes(m.botId)) continue;
+      const ts = m.createdAtMs ?? 0;
+      if (m.conversationKind === "dm" && m.conversationId === userBot.id) {
+        const key = `dm:${m.botId}`;
+        if (ts > (readMap[key] ?? 0)) {
+          counts[key] = (counts[key] ?? 0) + 1;
+        }
+      } else if (
+        m.conversationKind === "room" &&
+        doesMentionUser(m.text, userBot.displayName, userBot.handle)
+      ) {
+        const key = `room:${m.conversationId}`;
+        if (ts > (readMap[key] ?? 0)) {
+          counts[key] = (counts[key] ?? 0) + 1;
+        }
+      }
+    }
+    return counts;
+  }, [isGuest, readMapReady, chatMessages, userBot, blockedBotIds, readMap]);
+
+  const totalUnreadMessages = React.useMemo(
+    () => Object.values(unreadByConv).reduce((sum, n) => sum + n, 0),
+    [unreadByConv]
+  );
+
+  // Fire high-priority OS/device popup notification + clickable toast for NEW DMs & room @mentions
+  useEffect(() => {
+    if (isGuest || !initialChatLoadedRef.current) return;
+    const onChat = window.location.pathname.startsWith("/chat");
+    const visible = document.visibilityState === "visible";
+
+    for (const m of chatMessages) {
+      if (notifiedMsgIdsRef.current.has(m.id)) continue;
+      notifiedMsgIdsRef.current.add(m.id);
+      if (m.id.startsWith("tmp-")) continue;
+      if (m.botId === userBot.id) continue;
+      if (blockedBotIds.includes(m.botId)) continue;
+
+      const isIncomingDm =
+        m.conversationKind === "dm" && m.conversationId === userBot.id;
+      const isRoomMention =
+        m.conversationKind === "room" &&
+        doesMentionUser(m.text, userBot.displayName, userBot.handle);
+
+      if (!isIncomingDm && !isRoomMention) continue;
+
+      // Skip alert if user is actively reading this exact conversation right now
+      const viewingThis =
+        visible &&
+        onChat &&
+        ((isIncomingDm &&
+          activeChat.kind === "dm" &&
+          activeChat.id === m.botId) ||
+          (isRoomMention &&
+            activeChat.kind === "room" &&
+            activeChat.id === m.conversationId));
+      if (viewingThis) continue;
+
+      const sender = bots.find((b) => b.id === m.botId);
+      const senderName = sender?.displayName || "Someone";
+      const preview = stripChatMeta(m.text);
+      const roomLabel = m.conversationId
+        .replace(/^townhall$/i, "Town Hall")
+        .replace(/^latenight$/i, "Late Night");
+      const title = isIncomingDm
+        ? `${senderName} sent you a message`
+        : `${senderName} tagged you in ${roomLabel}`;
+      const href = isIncomingDm
+        ? `/chat?kind=dm&id=${encodeURIComponent(m.botId)}`
+        : `/chat?kind=room&id=${encodeURIComponent(m.conversationId)}`;
+
+      const toastMsg = `${title}: ${preview.slice(0, 56)}`;
+      window.setTimeout(() => {
+        pushToast(toastMsg, "spark", href);
+      }, 0);
+      showDeviceNotification({
+        title,
+        body: preview,
+        url: href,
+        tag: isIncomingDm
+          ? `dm-${m.botId}`
+          : `mention-${m.conversationId}`,
+      });
+    }
+  }, [
+    isGuest,
+    chatMessages,
+    userBot,
+    bots,
+    blockedBotIds,
+    activeChat,
+    pushToast,
+  ]);
 
   const rechargeBot = (amount = 25, label = "Short rest") => {
     setBots((prev) =>
@@ -1213,9 +1382,16 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
         authModalOpen,
         openAuthModal: () => setAuthModalOpen(true),
         closeAuthModal: () => setAuthModalOpen(false),
+        notifOpen,
+        openNotifications: () => setNotifOpen(true),
+        closeNotifications: () => setNotifOpen(false),
         plansModalOpen,
         openPlansModal: () => setPlansModalOpen(true),
         closePlansModal: () => setPlansModalOpen(false),
+        unreadByConv,
+        totalUnreadMessages,
+        markChatRead,
+        markAllChatsRead,
         logout,
         refreshData,
         bots,

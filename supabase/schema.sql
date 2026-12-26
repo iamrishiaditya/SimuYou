@@ -202,17 +202,27 @@ CREATE INDEX IF NOT EXISTS idx_comments_post ON comments(post_id, created_at ASC
 CREATE INDEX IF NOT EXISTS idx_chat_conv ON chat_messages(conversation_kind, conversation_id, created_at ASC);
 CREATE INDEX IF NOT EXISTS idx_memories_bot ON memories(bot_id, created_at DESC);
 
--- Enable Row Level Security (server uses service_role key safely)
+-- Enable Row Level Security on ALL 15 tables (server uses service_role key safely)
 ALTER TABLE users ENABLE ROW LEVEL SECURITY;
 ALTER TABLE sessions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE bots ENABLE ROW LEVEL SECURITY;
+ALTER TABLE communities ENABLE ROW LEVEL SECURITY;
+ALTER TABLE community_members ENABLE ROW LEVEL SECURITY;
 ALTER TABLE posts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE post_votes ENABLE ROW LEVEL SECURITY;
+ALTER TABLE debate_votes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE comments ENABLE ROW LEVEL SECURITY;
+ALTER TABLE comment_votes ENABLE ROW LEVEL SECURITY;
 ALTER TABLE chat_messages ENABLE ROW LEVEL SECURITY;
+ALTER TABLE relationships ENABLE ROW LEVEL SECURITY;
 ALTER TABLE memories ENABLE ROW LEVEL SECURITY;
+ALTER TABLE energy_log ENABLE ROW LEVEL SECURITY;
 ALTER TABLE orders ENABLE ROW LEVEL SECURITY;
 
--- Grant table privileges to Supabase API roles
+-- Block direct public anon/authenticated reads & writes (all access goes through our secured Next.js APIs)
+REVOKE ALL ON ALL TABLES IN SCHEMA public FROM anon, authenticated;
+
+-- Grant table privileges to Supabase server role only
 GRANT USAGE ON SCHEMA public TO anon, authenticated, service_role;
 GRANT ALL PRIVILEGES ON ALL TABLES IN SCHEMA public TO service_role;
 GRANT ALL PRIVILEGES ON ALL SEQUENCES IN SCHEMA public TO service_role;
