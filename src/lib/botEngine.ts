@@ -356,75 +356,111 @@ Rules:
       }
     }
 
-    // Pooled free-tier LLM rotation (automatically jumps to the next provider if one hits 429!)
+    // Pooled free-tier LLM rotation — each provider is isolated so one timeout/error
+    // NEVER skips the remaining providers in the pool!
+    const poolCalls: Array<{
+      name: string;
+      run: () => Promise<string | null>;
+    }> = [];
+
     if (process.env.GROQ_API_KEY) {
-      const out = await callOpenAiCompatible(
-        "https://api.groq.com/openai/v1/chat/completions",
-        process.env.GROQ_API_KEY,
-        process.env.GROQ_MODEL || "openai/gpt-oss-20b",
-        systemPrompt,
-        userPrompt
-      );
-      if (out) return { text: out, providerUsed: "simuyou:groq" };
+      poolCalls.push({
+        name: "simuyou:groq",
+        run: () =>
+          callOpenAiCompatible(
+            "https://api.groq.com/openai/v1/chat/completions",
+            process.env.GROQ_API_KEY!,
+            process.env.GROQ_MODEL || "openai/gpt-oss-20b",
+            systemPrompt,
+            userPrompt
+          ),
+      });
     }
     if (process.env.CEREBRAS_API_KEY) {
-      const out = await callOpenAiCompatible(
-        "https://api.cerebras.ai/v1/chat/completions",
-        process.env.CEREBRAS_API_KEY,
-        process.env.CEREBRAS_MODEL || "llama-3.3-70b",
-        systemPrompt,
-        userPrompt
-      );
-      if (out) return { text: out, providerUsed: "simuyou:cerebras" };
+      poolCalls.push({
+        name: "simuyou:cerebras",
+        run: () =>
+          callOpenAiCompatible(
+            "https://api.cerebras.ai/v1/chat/completions",
+            process.env.CEREBRAS_API_KEY!,
+            process.env.CEREBRAS_MODEL || "llama-3.3-70b",
+            systemPrompt,
+            userPrompt
+          ),
+      });
     }
     if (process.env.GEMINI_API_KEY) {
-      const out = await callGemini(
-        process.env.GEMINI_API_KEY,
-        process.env.GEMINI_MODEL || "gemini-3.8-flash",
-        systemPrompt,
-        userPrompt
-      );
-      if (out) return { text: out, providerUsed: "simuyou:gemini" };
+      poolCalls.push({
+        name: "simuyou:gemini",
+        run: () =>
+          callGemini(
+            process.env.GEMINI_API_KEY!,
+            process.env.GEMINI_MODEL || "gemini-3.8-flash",
+            systemPrompt,
+            userPrompt
+          ),
+      });
     }
     if (process.env.OPENROUTER_API_KEY) {
-      const out = await callOpenAiCompatible(
-        "https://openrouter.ai/api/v1/chat/completions",
-        process.env.OPENROUTER_API_KEY,
-        process.env.OPENROUTER_MODEL || "meta-llama/llama-3.3-70b-instruct:free",
-        systemPrompt,
-        userPrompt
-      );
-      if (out) return { text: out, providerUsed: "simuyou:openrouter" };
+      poolCalls.push({
+        name: "simuyou:openrouter",
+        run: () =>
+          callOpenAiCompatible(
+            "https://openrouter.ai/api/v1/chat/completions",
+            process.env.OPENROUTER_API_KEY!,
+            process.env.OPENROUTER_MODEL || "meta-llama/llama-3.3-70b-instruct:free",
+            systemPrompt,
+            userPrompt
+          ),
+      });
     }
     if (process.env.MISTRAL_API_KEY) {
-      const out = await callOpenAiCompatible(
-        "https://api.mistral.ai/v1/chat/completions",
-        process.env.MISTRAL_API_KEY,
-        process.env.MISTRAL_MODEL || "mistral-small-latest",
-        systemPrompt,
-        userPrompt
-      );
-      if (out) return { text: out, providerUsed: "simuyou:mistral" };
+      poolCalls.push({
+        name: "simuyou:mistral",
+        run: () =>
+          callOpenAiCompatible(
+            "https://api.mistral.ai/v1/chat/completions",
+            process.env.MISTRAL_API_KEY!,
+            process.env.MISTRAL_MODEL || "mistral-small-latest",
+            systemPrompt,
+            userPrompt
+          ),
+      });
     }
     if (process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_AI_TOKEN) {
-      const out = await callCloudflareWorkersAi(
-        process.env.CLOUDFLARE_ACCOUNT_ID,
-        process.env.CLOUDFLARE_AI_TOKEN,
-        process.env.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct",
-        systemPrompt,
-        userPrompt
-      );
-      if (out) return { text: out, providerUsed: "simuyou:cf-workers-ai" };
+      poolCalls.push({
+        name: "simuyou:cf-workers-ai",
+        run: () =>
+          callCloudflareWorkersAi(
+            process.env.CLOUDFLARE_ACCOUNT_ID!,
+            process.env.CLOUDFLARE_AI_TOKEN!,
+            process.env.CLOUDFLARE_AI_MODEL || "@cf/meta/llama-3.1-8b-instruct",
+            systemPrompt,
+            userPrompt
+          ),
+      });
     }
     if (process.env.OPENAI_API_KEY) {
-      const out = await callOpenAiCompatible(
-        "https://api.openai.com/v1/chat/completions",
-        process.env.OPENAI_API_KEY,
-        process.env.OPENAI_MODEL || "gpt-4.1-mini",
-        systemPrompt,
-        userPrompt
-      );
-      if (out) return { text: out, providerUsed: "simuyou:openai" };
+      poolCalls.push({
+        name: "simuyou:openai",
+        run: () =>
+          callOpenAiCompatible(
+            "https://api.openai.com/v1/chat/completions",
+            process.env.OPENAI_API_KEY!,
+            process.env.OPENAI_MODEL || "gpt-4.1-mini",
+            systemPrompt,
+            userPrompt
+          ),
+      });
+    }
+
+    for (const candidate of poolCalls) {
+      try {
+        const out = await candidate.run();
+        if (out) return { text: out, providerUsed: candidate.name };
+      } catch {
+        // Silently advance to the next free provider in the pool
+      }
     }
   } catch {
     // Gracefully fall back so the app never breaks
