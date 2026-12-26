@@ -39,7 +39,7 @@ export async function POST(req: NextRequest) {
     if (provider === "stripe" && process.env.STRIPE_SECRET_KEY) {
       const fallbackOrigin =
         process.env.NODE_ENV === "production"
-          ? "https://simu-you-ri8e.vercel.app"
+          ? "https://simuyou.com"
           : "http://localhost:3000";
       const origin = (
         req.headers.get("origin") ||
