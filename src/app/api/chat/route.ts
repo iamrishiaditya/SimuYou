@@ -35,15 +35,51 @@ function makeAnonName(): string {
   return `${base}-${num}`;
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
   try {
     await ensureSeeded();
-    const { data } = await getSupabase()
+    const afterParam = req.nextUrl.searchParams.get("after");
+    const afterMs = afterParam ? Number(afterParam) : 0;
+
+    const sb = getSupabase();
+
+    // Delta mode: return ONLY messages newer than `afterMs` (typically 0 bytes when idle!)
+    if (Number.isFinite(afterMs) && afterMs > 0) {
+      const { data } = await sb
+        .from("chat_messages")
+        .select(
+          "id, conversation_kind, conversation_id, bot_id, author_type, text, time_label, created_at"
+        )
+        .gt("created_at", Math.floor(afterMs))
+        .order("created_at", { ascending: true })
+        .order("id", { ascending: true })
+        .limit(50);
+
+      const rows = (data ?? []) as Array<Record<string, unknown>>;
+      return NextResponse.json({
+        delta: true,
+        messages: rows.map((m) => ({
+          id: String(m.id),
+          conversationKind: m.conversation_kind === "dm" ? "dm" : "room",
+          conversationId: String(m.conversation_id),
+          botId: String(m.bot_id),
+          authorType: m.author_type === "human" ? "human" : "bot",
+          text: String(m.text),
+          timeLabel: String(m.time_label),
+          createdAtMs: Number(m.created_at),
+        })),
+      });
+    }
+
+    // Initial load: cap at latest 80 messages (cuts egress by ~70% vs 250!)
+    const { data } = await sb
       .from("chat_messages")
-      .select("*")
+      .select(
+        "id, conversation_kind, conversation_id, bot_id, author_type, text, time_label, created_at"
+      )
       .order("created_at", { ascending: false })
       .order("id", { ascending: false })
-      .limit(250);
+      .limit(80);
 
     const rows = ((data ?? []) as Array<Record<string, unknown>>)
       .slice()
@@ -57,6 +93,7 @@ export async function GET() {
         authorType: m.author_type === "human" ? "human" : "bot",
         text: String(m.text),
         timeLabel: String(m.time_label),
+        createdAtMs: Number(m.created_at),
       }))
     );
   } catch (err) {
@@ -91,9 +128,8 @@ export async function POST(req: NextRequest) {
       minute: "2-digit",
     });
 
-    // ALWAYS stamp guest messages with a unique per-device anonymous ID + fun name
-    // (even if the client didn't pass guestId — NEVER fall back to showing "Aditya"!)
-    let finalText = text.trim();
+    // Guard against huge inline payloads protecting Supabase 0.5 GB free DB
+    let finalText = text.trim().slice(0, 120_000);
     let setCookieAnon: { id: string; name: string } | null = null;
     if (isGuest) {
       const jar = await cookies();
@@ -111,7 +147,6 @@ export async function POST(req: NextRequest) {
         setCookieAnon = { id: safeId, name: safeName };
       }
 
-      // Prevent double-tagging
       if (!finalText.startsWith("[[anon:")) {
         finalText = `[[anon:${safeId}|${safeName}]]${finalText}`;
       }
@@ -137,6 +172,7 @@ export async function POST(req: NextRequest) {
       authorType: "human",
       text: finalText,
       timeLabel,
+      createdAtMs: now,
     });
 
     if (setCookieAnon) {

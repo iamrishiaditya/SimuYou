@@ -63,7 +63,7 @@ export async function PATCH(req: NextRequest) {
       body.avatarDataUrl &&
       body.avatarDataUrl.startsWith("data:image/")
     ) {
-      botPatch.avatar_bg = `img:${body.avatarDataUrl.slice(0, 180_000)}`;
+      botPatch.avatar_bg = `img:${body.avatarDataUrl.slice(0, 40_000)}`;
     }
 
     if (body.botAvatarDataUrl === null) {
@@ -72,7 +72,7 @@ export async function PATCH(req: NextRequest) {
       body.botAvatarDataUrl &&
       body.botAvatarDataUrl.startsWith("data:image/")
     ) {
-      botPatch.avatar_bg = `img:${body.botAvatarDataUrl.slice(0, 180_000)}`;
+      botPatch.avatar_bg = `img:${body.botAvatarDataUrl.slice(0, 40_000)}`;
     }
 
     if (body.bio !== undefined) {

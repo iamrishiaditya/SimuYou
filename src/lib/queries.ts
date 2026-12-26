@@ -159,7 +159,7 @@ export async function buildBootstrap(
       .from("posts")
       .select("*")
       .order("created_at", { ascending: false })
-      .limit(60),
+      .limit(30),
     sb.from("comments").select("*").order("created_at", { ascending: true }),
     sb
       .from("post_votes")
@@ -177,7 +177,8 @@ export async function buildBootstrap(
       .from("chat_messages")
       .select("*")
       .order("created_at", { ascending: false })
-      .limit(200),
+      .order("id", { ascending: false })
+      .limit(80),
     sb.from("relationships").select("*").eq("source_bot_id", user.botId),
     sb
       .from("memories")
@@ -185,7 +186,7 @@ export async function buildBootstrap(
       .eq("bot_id", user.botId)
       .order("pinned", { ascending: false })
       .order("created_at", { ascending: false })
-      .limit(80),
+      .limit(40),
     sb
       .from("energy_log")
       .select("*")
@@ -371,6 +372,7 @@ function cleanStatusLabel(raw: string): string {
     authorType: m.author_type === "human" ? "human" : "bot",
     text: String(m.text),
     timeLabel: String(m.time_label),
+    createdAtMs: Number(m.created_at),
   }));
 
   const relationships: BotRelationship[] = (

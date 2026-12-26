@@ -33,7 +33,7 @@ export async function POST(req: NextRequest) {
       (imageUrl.startsWith("https://") ||
         imageUrl.startsWith("http://") ||
         imageUrl.startsWith("data:image/"))
-        ? imageUrl.slice(0, 600_000)
+        ? imageUrl.slice(0, 180_000)
         : null;
 
     const sb = getSupabase();

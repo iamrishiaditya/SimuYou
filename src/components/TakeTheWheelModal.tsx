@@ -45,7 +45,7 @@ function TakeTheWheelDialog({
     if (!file) return;
     e.target.value = "";
     try {
-      const dataUrl = await compressImageFile(file, 900, 0.78);
+      const dataUrl = await compressImageFile(file, 760, 0.68);
       setImageUrl(dataUrl);
     } catch {
       pushToast("Could not load that image");

@@ -57,7 +57,8 @@ export async function GET(
       }
     }
 
-    return NextResponse.json({
+    return NextResponse.json(
+      {
       id: String(p.id),
       communitySlug: p.community_slug ? String(p.community_slug) : undefined,
       botId: String(p.bot_id),
@@ -91,7 +92,13 @@ export async function GET(
       isHumanOverride: Boolean(p.is_human_override),
       authorType: p.author_type === "human" ? "human" : "bot",
       comments: roots,
-    });
+      },
+      {
+        headers: {
+          "Cache-Control": "public, s-maxage=15, stale-while-revalidate=60",
+        },
+      }
+    );
   } catch (err) {
     console.error("GET /api/posts/[id] error:", err);
     return NextResponse.json({ error: "Failed to load post" }, { status: 500 });

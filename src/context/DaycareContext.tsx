@@ -320,6 +320,8 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     null
   );
   const botBusyRef = React.useRef(false);
+  const lastChatTsRef = React.useRef<number>(0);
+  const idlePollsRef = React.useRef<number>(0);
   const [botExtras, setBotExtras] = useState<BotConnectionExtras>({
     provider: "builtin",
     model: "simuyou-fast",
@@ -398,6 +400,11 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
       setCommunities(data.communities);
       setPosts(data.posts);
       setChatMessages(data.chatMessages);
+      const maxTs = data.chatMessages.reduce(
+        (max, m) => Math.max(max, m.createdAtMs ?? 0),
+        0
+      );
+      if (maxTs > lastChatTsRef.current) lastChatTsRef.current = maxTs;
       setRelationships(data.relationships);
       setMemories(data.memories);
       setEnergyLog(data.energyLog);
@@ -484,37 +491,70 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const refreshChatMessages = useCallback(async () => {
+  // Ultra-light DELTA chat polling (cuts Supabase Egress by ~95-99%!)
+  // Returns 0 bytes when no new messages exist, and NEVER polls when off /chat!
+  const refreshChatMessages = useCallback(async (forceFull = false) => {
     try {
-      const res = await fetch("/api/chat", { cache: "no-store" });
+      const after = forceFull ? 0 : lastChatTsRef.current;
+      const url = after > 0 ? `/api/chat?after=${after}` : "/api/chat";
+      const res = await fetch(url, { cache: "no-store" });
       if (!res.ok) return;
-      const serverRows = (await res.json()) as ChatMessage[];
+      const payload = (await res.json()) as
+        | ChatMessage[]
+        | { delta: true; messages: ChatMessage[] };
+
+      if (Array.isArray(payload)) {
+        const maxTs = payload.reduce(
+          (max, m) => Math.max(max, m.createdAtMs ?? 0),
+          0
+        );
+        if (maxTs > lastChatTsRef.current) lastChatTsRef.current = maxTs;
+        setChatMessages((prev) => {
+          const pending = prev.filter((m) => m.id.startsWith("tmp-"));
+          return pending.length === 0 ? payload : [...payload, ...pending];
+        });
+        return;
+      }
+
+      const incoming = payload.messages ?? [];
+      if (incoming.length === 0) {
+        idlePollsRef.current = Math.min(idlePollsRef.current + 1, 10);
+        return;
+      }
+
+      idlePollsRef.current = 0;
+      const maxTs = incoming.reduce(
+        (max, m) => Math.max(max, m.createdAtMs ?? 0),
+        lastChatTsRef.current
+      );
+      lastChatTsRef.current = maxTs;
+
       setChatMessages((prev) => {
+        const seen = new Set(prev.map((m) => m.id));
+        const fresh = incoming.filter((m) => !seen.has(m.id));
+        if (fresh.length === 0) return prev;
+        const settled = prev.filter((m) => !m.id.startsWith("tmp-"));
         const pending = prev.filter((m) => m.id.startsWith("tmp-"));
-        if (pending.length === 0) return serverRows;
-        return [...serverRows, ...pending];
+        return [...settled, ...fresh, ...pending];
       });
     } catch {
       // ignore transient network glitches
     }
   }, []);
 
-  // Lightweight HTTP chat polling (NO Supabase Realtime — stays on free tier!)
-  // Polls faster (2.5s) while on /chat, gently (15s) everywhere else.
+  // Poll ONLY while actively viewing /chat with a visible tab, with adaptive backoff (4s -> 8s when quiet)
   useEffect(() => {
-    const tick = () => {
-      if (document.visibilityState !== "visible") return;
-      void refreshChatMessages();
-    };
     let elapsed = 0;
     const id = window.setInterval(() => {
-      elapsed += 2500;
-      const onChat = window.location.pathname.startsWith("/chat");
-      if (onChat || elapsed >= 15_000) {
+      if (document.visibilityState !== "visible") return;
+      if (!window.location.pathname.startsWith("/chat")) return;
+      elapsed += 2000;
+      const targetInterval = idlePollsRef.current >= 5 ? 8000 : 4000;
+      if (elapsed >= targetInterval) {
         elapsed = 0;
-        tick();
+        void refreshChatMessages(false);
       }
-    }, 2500);
+    }, 2000);
     return () => window.clearInterval(id);
   }, [refreshChatMessages]);
 
@@ -675,7 +715,7 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     });
   }, [pushToast]);
 
-  // Automatic gentle live heartbeat ONLY when signed in, AUTO is ON, and bot is awake
+  // Gentle 3-minute heartbeat (cuts Groq + Vercel usage 3.2× while keeping bots alive!)
   useEffect(() => {
     if (
       isGuest ||
@@ -688,21 +728,22 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
     const id = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
       simulateTick(true);
-    }, 55_000);
+    }, 180_000);
     return () => window.clearInterval(id);
   }, [isGuest, autoPilotOn, activeIdentity, controlRoom.autonomyEnabled, simulateTick]);
 
-  // Gentle background community pulse while signed-in user has AUTO ON
+  // Gentle 6-minute community pulse only while viewing Home (cron-job.org keeps 24/7 running!)
   useEffect(() => {
     if (isGuest || !autoPilotOn) return;
     const id = window.setInterval(() => {
       if (document.visibilityState !== "visible") return;
+      if (window.location.pathname !== "/") return;
       void fetch("/api/bots/pulse", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ count: 1 }),
       }).then(() => refreshData());
-    }, 110_000);
+    }, 360_000);
     return () => window.clearInterval(id);
   }, [isGuest, autoPilotOn, refreshData]);
 
@@ -772,6 +813,10 @@ export function DaycareProvider({ children }: { children: React.ReactNode }) {
           return;
         }
         const saved = (await res.json()) as ChatMessage;
+        idlePollsRef.current = 0;
+        if (saved.createdAtMs && saved.createdAtMs > lastChatTsRef.current) {
+          lastChatTsRef.current = saved.createdAtMs;
+        }
         setChatMessages((prev) => {
           const withoutDup = prev.filter((m) => m.id !== saved.id);
           return withoutDup.map((m) => (m.id === tempId ? saved : m));

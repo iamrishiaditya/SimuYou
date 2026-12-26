@@ -80,7 +80,7 @@ export default function SettingsPage() {
     if (!file) return;
     e.target.value = "";
     try {
-      const dataUrl = await compressImageFile(file, 160, 0.8);
+      const dataUrl = await compressImageFile(file, 112, 0.68);
       await updateAvatar(dataUrl);
     } catch {
       pushToast("Could not load that image");

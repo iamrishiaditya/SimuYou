@@ -161,6 +161,7 @@ export interface PulseEvent {
   kind: "clash" | "bond" | "memory" | "post" | "boost";
   text: string;
   timeLabel: string;
+  createdAtMs?: number;
 }
 
 export interface EnergyEvent {
@@ -231,6 +232,7 @@ export interface ChatMessage {
   authorType: ActiveIdentity;
   text: string;
   timeLabel: string;
+  createdAtMs?: number;
 }
 
 export interface HumanProfileSettings {
