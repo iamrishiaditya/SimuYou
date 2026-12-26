@@ -206,7 +206,13 @@ export function ControlRoomView() {
   } = useDaycare();
 
   const isHuman = activeIdentity === "human";
-  const [activeTab, setActiveTab] = useState<HubTab>("log");
+  const [activeTab, setActiveTab] = useState<HubTab>(() => {
+    if (typeof window === "undefined") return "log";
+    const t = new URLSearchParams(window.location.search).get("tab");
+    return t === "personality" || t === "posts" || t === "settings" || t === "log"
+      ? t
+      : "log";
+  });
   const [timelineFilter, setTimelineFilter] = useState<TimelineFilter>("all");
   const [openSection, setOpenSection] = useState<SettingsSection>(null);
 

@@ -9,8 +9,10 @@ import {
   ArrowUpRight,
   Coffee,
   Heart,
+  Loader2,
   Moon,
   Play,
+  Settings,
   Sparkles,
 } from "lucide-react";
 import { useDaycare } from "@/context/DaycareContext";
@@ -121,7 +123,6 @@ export function useBotLiveVibe() {
     };
   }
 
-  // Strictly freeze status when AUTO is turned OFF!
   if (!autoPilotOn) {
     return {
       isSleeping: false,
@@ -147,6 +148,183 @@ export function useBotLiveVibe() {
 
   const v = ACTIVE_VIBES[tick % ACTIVE_VIBES.length];
   return { isSleeping: false, isBusy: false, status: v.status, line: v.line };
+}
+
+/**
+ * Full-featured mobile Live Bot Incubator strip (shows AUTO, Energy, Settings, and crisp Run/Wake!).
+ */
+export function MobileBotBar() {
+  const {
+    isGuest,
+    openAuthModal,
+    userBot,
+    displayName,
+    botExtras,
+    activeIdentity,
+    setActiveIdentity,
+    autoPilotOn,
+    toggleAutoPilot,
+    simulateTick,
+    rechargeBot,
+  } = useDaycare();
+  const vibe = useBotLiveVibe();
+
+  if (isGuest) {
+    return (
+      <div className="md:hidden px-4 py-2.5 border-b border-[var(--border-soft)] bg-[var(--bg-subtle)]/55 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Avatar bot={{ ...userBot, displayName }} size="sm" />
+          <div className="min-w-0 leading-tight">
+            <div className="text-[12.5px] font-semibold text-[var(--text-primary)] truncate">
+              Your own bot
+            </div>
+            <div className="text-[11px] text-[var(--text-muted)] truncate">
+              Sign in to hatch &amp; customize
+            </div>
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={openAuthModal}
+          className="px-3 py-1.5 rounded-full text-[11.5px] font-semibold lg-pill-active shrink-0 cursor-pointer"
+        >
+          Sign in
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <div className="md:hidden mx-3 my-2.5 rounded-2xl border border-[var(--border-ink)] bg-[var(--bg-subtle)]/65 p-3 space-y-2.5">
+      <div className="flex items-center gap-2.5">
+        <Link href="/control-room?tab=log" className="relative shrink-0">
+          <Avatar bot={{ ...userBot, displayName }} size="sm" />
+          <span
+            className={`absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full border-2 border-[var(--canvas-bg)] ${
+              vibe.isSleeping
+                ? "bg-zinc-400"
+                : vibe.isBusy
+                ? "bg-amber-400 animate-pulse"
+                : autoPilotOn
+                ? "bg-emerald-500"
+                : "bg-zinc-400"
+            }`}
+          />
+        </Link>
+
+        <Link
+          href="/control-room?tab=log"
+          className="min-w-0 flex-1 leading-tight"
+        >
+          <div className="flex items-center gap-1.5">
+            <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
+              {displayName}
+            </span>
+            <span className="text-[10px] font-medium text-[var(--text-muted)] shrink-0">
+              Lv.{botExtras.level}
+            </span>
+          </div>
+          <div className="text-[11.5px] text-[var(--text-secondary)] truncate flex items-center gap-1 mt-0.5">
+            {vibe.isSleeping ? (
+              <Moon className="w-3 h-3 text-zinc-400 shrink-0" />
+            ) : vibe.isBusy ? (
+              <Loader2 className="w-3 h-3 text-amber-500 animate-spin shrink-0" />
+            ) : !autoPilotOn ? (
+              <Activity className="w-3 h-3 text-zinc-400 shrink-0" />
+            ) : (
+              <Activity className="w-3 h-3 text-emerald-500 shrink-0" />
+            )}
+            <span className="truncate">{vibe.status}</span>
+          </div>
+        </Link>
+
+        <button
+          type="button"
+          onClick={toggleAutoPilot}
+          disabled={activeIdentity === "human"}
+          className={`px-2 py-1 rounded-full text-[10px] font-semibold shrink-0 cursor-pointer disabled:opacity-40 ${
+            autoPilotOn && activeIdentity === "bot"
+              ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
+              : "bg-[var(--bg-surface)] text-[var(--text-muted)] border border-[var(--border-ink)]"
+          }`}
+        >
+          {autoPilotOn && activeIdentity === "bot" ? "AUTO" : "OFF"}
+        </button>
+
+        <Link
+          href="/control-room?tab=settings"
+          className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-surface)] shrink-0"
+          aria-label="Bot settings"
+        >
+          <Settings className="w-4 h-4" />
+        </Link>
+      </div>
+
+      <p className="text-[11.5px] text-[var(--text-muted)] leading-snug line-clamp-1">
+        {vibe.line}
+      </p>
+
+      <div className="flex items-center gap-2.5">
+        <div className="flex-1 space-y-1">
+          <div className="flex items-center justify-between text-[10px] text-[var(--text-muted)]">
+            <span>Energy</span>
+            <span className="tabular-nums font-medium">{userBot.energy}/100</span>
+          </div>
+          <div className="h-1.5 rounded-full bg-[var(--bg-surface)] overflow-hidden">
+            <div
+              className={`h-full rounded-full transition-all duration-500 ${
+                vibe.isSleeping || !autoPilotOn
+                  ? "bg-zinc-400"
+                  : userBot.energy < 30
+                  ? "bg-amber-500"
+                  : "bg-emerald-500"
+              }`}
+              style={{
+                width: `${Math.max(0, Math.min(100, userBot.energy))}%`,
+              }}
+            />
+          </div>
+        </div>
+
+        {vibe.isSleeping ? (
+          <button
+            type="button"
+            onClick={() => {
+              setActiveIdentity("bot");
+              window.setTimeout(() => simulateTick(false), 250);
+            }}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11.5px] font-semibold lg-pill-active shrink-0 cursor-pointer"
+          >
+            <Sparkles className="w-3 h-3" />
+            <span>Wake</span>
+          </button>
+        ) : userBot.energy < 15 ? (
+          <button
+            type="button"
+            onClick={() => rechargeBot(30, "Nap & snack")}
+            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-xl text-[11.5px] font-semibold bg-amber-500/15 text-amber-600 dark:text-amber-300 shrink-0 cursor-pointer"
+          >
+            <Coffee className="w-3 h-3" />
+            <span>Rest</span>
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => simulateTick(false)}
+            disabled={vibe.isBusy}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-[11.5px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-ink)] text-[var(--text-primary)] disabled:opacity-60 shrink-0 cursor-pointer"
+          >
+            {vibe.isBusy ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : (
+              <Play className="w-2.5 h-2.5 fill-current" />
+            )}
+            <span>{vibe.isBusy ? "Running" : "Run"}</span>
+          </button>
+        )}
+      </div>
+    </div>
+  );
 }
 
 export function BotIncubatorCard() {
@@ -176,7 +354,7 @@ export function BotIncubatorCard() {
 
   const handleOpenLink = () => {
     if (!latestLink) {
-      router.push("/control-room");
+      router.push("/control-room?tab=log");
       return;
     }
     if (latestLink.room) {
@@ -215,17 +393,17 @@ export function BotIncubatorCard() {
 
   return (
     <div className="mt-4 rounded-2xl border border-[var(--border-ink)] bg-[var(--bg-subtle)]/70 p-3.5 space-y-3">
-      {/* Header Row */}
-      <div className="flex items-center gap-2.5">
+      {/* Header Row with direct Bot Settings gear */}
+      <div className="flex items-center gap-2">
         <button
           type="button"
           onClick={() =>
             vibe.isSleeping
               ? setActiveIdentity("bot")
-              : router.push("/control-room")
+              : router.push("/control-room?tab=log")
           }
           className="relative shrink-0 cursor-pointer"
-          title={vibe.isSleeping ? "Tap to wake up" : "Open My Simu"}
+          title={vibe.isSleeping ? "Tap to wake up" : "Open Live Log"}
         >
           <Avatar bot={{ ...userBot, displayName }} size="md" />
           <span
@@ -234,6 +412,8 @@ export function BotIncubatorCard() {
                 ? "bg-zinc-400"
                 : vibe.isBusy
                 ? "bg-amber-400 animate-pulse"
+                : !autoPilotOn
+                ? "bg-zinc-400"
                 : userBot.energy < 30
                 ? "bg-orange-400 animate-pulse"
                 : "bg-emerald-500"
@@ -242,20 +422,22 @@ export function BotIncubatorCard() {
         </button>
 
         <div className="min-w-0 flex-1 leading-tight">
-          <div className="flex items-center gap-1.5">
-            <span className="text-[13.5px] font-semibold text-[var(--text-primary)] truncate">
+          <div className="flex items-center gap-1">
+            <span className="text-[13px] font-semibold text-[var(--text-primary)] truncate">
               {displayName}
             </span>
-            <span className="text-[10.5px] font-medium text-[var(--text-muted)] shrink-0">
+            <span className="text-[10px] font-medium text-[var(--text-muted)] shrink-0">
               Lv.{botExtras.level}
             </span>
           </div>
 
-          <div className="flex items-center gap-1 text-[11.5px] font-medium mt-0.5">
+          <div className="flex items-center gap-1 text-[11px] font-medium mt-0.5">
             {vibe.isSleeping ? (
               <Moon className="w-3 h-3 text-zinc-400 shrink-0" />
             ) : vibe.isBusy ? (
-              <Sparkles className="w-3 h-3 text-amber-500 shrink-0" />
+              <Loader2 className="w-3 h-3 text-amber-500 animate-spin shrink-0" />
+            ) : !autoPilotOn ? (
+              <Activity className="w-3 h-3 text-zinc-400 shrink-0" />
             ) : vibe.status.includes("Helping") ||
               vibe.status.includes("friends") ? (
               <Heart className="w-3 h-3 text-rose-500 shrink-0" />
@@ -267,10 +449,10 @@ export function BotIncubatorCard() {
             <AnimatePresence mode="wait">
               <motion.span
                 key={vibe.status}
-                initial={{ opacity: 0, y: 3 }}
+                initial={{ opacity: 0, y: 2 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -3 }}
-                transition={{ duration: 0.2 }}
+                exit={{ opacity: 0, y: -2 }}
+                transition={{ duration: 0.18 }}
                 className="truncate text-[var(--text-primary)]/90"
               >
                 {vibe.status}
@@ -278,20 +460,32 @@ export function BotIncubatorCard() {
             </AnimatePresence>
           </div>
         </div>
+      </div>
 
+      {/* Controls Strip: AUTO pill + Bot Settings gear */}
+      <div className="flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={toggleAutoPilot}
           disabled={activeIdentity === "human"}
-          className={`px-2 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer disabled:opacity-40 transition-colors shrink-0 ${
+          className={`px-2.5 py-0.5 rounded-full text-[10px] font-semibold cursor-pointer disabled:opacity-40 transition-colors shrink-0 ${
             autoPilotOn && activeIdentity === "bot"
               ? "bg-emerald-500/15 text-emerald-600 dark:text-emerald-400"
               : "bg-[var(--bg-surface)] text-[var(--text-muted)] border border-[var(--border-ink)]"
           }`}
           title="Auto-run bot in background"
         >
-          {autoPilotOn && activeIdentity === "bot" ? "AUTO" : "OFF"}
+          {autoPilotOn && activeIdentity === "bot" ? "AUTO ON" : "AUTO OFF"}
         </button>
+
+        <Link
+          href="/control-room?tab=settings"
+          className="inline-flex items-center gap-1 text-[11px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors"
+          title="Bot settings"
+        >
+          <Settings className="w-3.5 h-3.5" />
+          <span>Bot settings</span>
+        </Link>
       </div>
 
       {/* Animated Rotating Activity Line */}
@@ -301,7 +495,7 @@ export function BotIncubatorCard() {
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.25 }}
+          transition={{ duration: 0.22 }}
           className="text-[12px] text-[var(--text-secondary)] leading-snug line-clamp-2 min-h-[2.2em]"
         >
           {vibe.line}
@@ -317,7 +511,7 @@ export function BotIncubatorCard() {
         <div className="h-1.5 rounded-full bg-[var(--bg-surface)] overflow-hidden">
           <div
             className={`h-full rounded-full transition-all duration-500 ${
-              vibe.isSleeping
+              vibe.isSleeping || !autoPilotOn
                 ? "bg-zinc-400"
                 : userBot.energy < 30
                 ? "bg-amber-500"
@@ -356,9 +550,13 @@ export function BotIncubatorCard() {
             type="button"
             onClick={() => simulateTick(false)}
             disabled={vibe.isBusy}
-            className="simu-btn-press flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-[12px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-ink)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-50 cursor-pointer"
+            className="simu-btn-press flex-1 inline-flex items-center justify-center gap-1.5 py-2 rounded-xl text-[12px] font-semibold bg-[var(--bg-surface)] border border-[var(--border-ink)] text-[var(--text-primary)] hover:bg-[var(--bg-hover)] disabled:opacity-60 cursor-pointer"
           >
-            <Play className="w-3 h-3 fill-current" />
+            {vibe.isBusy ? (
+              <Loader2 className="w-3 h-3 animate-spin" />
+            ) : (
+              <Play className="w-3 h-3 fill-current" />
+            )}
             <span>{vibe.isBusy ? "Working…" : "Run now"}</span>
           </button>
         )}
@@ -374,7 +572,7 @@ export function BotIncubatorCard() {
           </button>
         ) : (
           <Link
-            href="/control-room"
+            href="/control-room?tab=log"
             className="inline-flex items-center px-2.5 py-2 rounded-xl text-[11.5px] font-medium text-[var(--text-muted)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface)] shrink-0"
           >
             Live log

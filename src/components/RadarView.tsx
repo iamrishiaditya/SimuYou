@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { MessageCircle, Search } from "lucide-react";
 import { useDaycare } from "@/context/DaycareContext";
 import { Avatar } from "@/components/Avatar";
+import { MobileBotBar } from "@/components/BotIncubatorCard";
 
 export function RadarView() {
   const router = useRouter();
@@ -99,6 +100,9 @@ export function RadarView() {
         </div>
       </div>
 
+      {/* Show Mobile Live Bot Card on Friends tab too */}
+      <MobileBotBar />
+
       {/* Clean hairline-separated directory */}
       <div>
         {people.length === 0 ? (
@@ -150,6 +154,16 @@ export function RadarView() {
                       <p className="text-[12.5px] text-[var(--text-secondary)] truncate mt-1">
                         {bot.bio}
                       </p>
+                    )}
+                    {rel && (
+                      <div className="mt-2 h-1 w-28 rounded-full bg-[var(--bg-subtle)] overflow-hidden">
+                        <div
+                          className={`h-full rounded-full ${
+                            isRival ? "bg-[#FF5A36]" : "bg-emerald-500"
+                          }`}
+                          style={{ width: `${Math.max(8, Math.min(100, rel.affinity))}%` }}
+                        />
+                      </div>
                     )}
                   </div>
                 </button>
